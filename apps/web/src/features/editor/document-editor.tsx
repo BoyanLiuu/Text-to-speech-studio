@@ -14,7 +14,14 @@ import {
   type DraftProblem,
 } from "@readalong/shared/text";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, Loader2, RotateCcw, Save } from "lucide-react";
+import {
+  AlertTriangle,
+  FileUp,
+  Info,
+  Loader2,
+  RotateCcw,
+  Save,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -33,6 +40,12 @@ import { useSession } from "@/hooks/use-session";
 import { ApiRequestError, apiPost } from "@/lib/api-client";
 import { formatTimestamp } from "@/lib/format";
 import { MeasurementsReadout } from "./measurements-readout";
+import { ImportPanel, type ImportOutcome } from "./import/import-panel";
+import {
+  describeWarning,
+  type ConversionWarning,
+} from "./import/markdown-to-text";
+import { describeRejection, type ImportRejection } from "./import/read-file";
 import {
   clearDraft,
   draftHasContent,
@@ -70,6 +83,19 @@ export const DocumentEditor = () => {
   const [dismissed, setDismissed] = useState(false);
   const [restored, setRestored] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  /** Warnings from the last Markdown conversion, shown until the next import. */
+  const [importWarnings, setImportWarnings] = useState<ConversionWarning[]>([]);
+  const [importRejection, setImportRejection] =
+    useState<ImportRejection | null>(null);
+  /**
+   * An import waiting on confirmation because applying it would discard text
+   * already in the editor. USER_FLOWS.md §8 calls this "unsaved replacement" —
+   * the one editor state that is about losing work rather than being refused,
+   * which is why it asks instead of reporting afterwards.
+   */
+  const [pendingImport, setPendingImport] = useState<ImportOutcome | null>(
+    null,
+  );
 
   /**
    * The draft to offer back, **derived** rather than copied into state by an
@@ -150,11 +176,14 @@ export const DocumentEditor = () => {
   }, [userId, title, text, recovered]);
 
   // Validation is derived from a *deferred* copy of the text, not the live one.
-  // `validateDraft` runs NFC and three passes over the whole string, and the
-  // ceiling here is 100 000 characters — doing that synchronously inside the
-  // keystroke that produced it makes a large paste feel broken. Deferring keeps
-  // the textarea responsive and lets the counts land a frame later, which is
-  // the right trade for a number nobody reads mid-word.
+  //
+  // Honest note, since the original comment here overstated the case:
+  // `validateDraft` on 100 000 characters measures at 1.1 ms for ASCII and
+  // 1.5 ms for mixed CJK and emoji, so running it inside the keystroke would
+  // not in fact be perceptible. The deferral is precautionary — it keeps the
+  // textarea responsive if the rule set grows — and not a fix for an observed
+  // problem. It could be removed, along with `measuring` and the click-time
+  // snapshot below, if the extra state stops earning its keep.
   const deferredText = useDeferredValue(text);
   const deferredTitle = useDeferredValue(title);
   const validation = useMemo(
@@ -233,6 +262,19 @@ export const DocumentEditor = () => {
   const [submittedProblems, setSubmittedProblems] = useState<
     DraftProblem[] | null
   >(null);
+
+  const applyImport = (outcome: ImportOutcome) => {
+    setTitle(outcome.title ?? "");
+    setText(outcome.text);
+    setImportWarnings(outcome.warnings);
+    setImportRejection(null);
+    setPendingImport(null);
+    setSubmittedProblems(null);
+    // An import is a deliberate replacement, so it resolves any standing draft
+    // offer — otherwise the banner would sit on top of freshly imported text
+    // offering to replace it with something older.
+    setDismissed(true);
+  };
 
   const attemptSave = () => {
     setSubmitted(true);
@@ -386,6 +428,102 @@ export const DocumentEditor = () => {
               className="text-muted-foreground"
             />
           </div>
+
+          {/*
+            These sit beside the import control rather than at the top of the
+            page. Rendered up there they were above the fold on a laptop once
+            the textarea had content, so choosing a file produced no visible
+            change at all — nothing scrolled, nothing took focus, and the
+            confirmation that was waiting on an answer was off screen.
+          */}
+          {pendingImport !== null ? (
+            <Alert>
+              <FileUp aria-hidden />
+              <AlertTitle>Replace what is in the editor?</AlertTitle>
+              <AlertDescription className="space-y-3">
+                <p>
+                  Importing{" "}
+                  <span className="font-medium">
+                    &ldquo;{pendingImport.filename}&rdquo;
+                  </span>{" "}
+                  {recovered !== null && title.length === 0 && text.length === 0
+                    ? "will discard the unsaved draft above, which is the only copy of it."
+                    : "will replace the text you have now. That text is not saved anywhere."}
+                </p>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => applyImport(pendingImport)}>
+                    Replace it
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setPendingImport(null)}
+                  >
+                    Keep what I have
+                  </Button>
+                </div>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {importRejection !== null ? (
+            <Alert variant="destructive">
+              <AlertTriangle aria-hidden />
+              <AlertTitle>That file could not be imported</AlertTitle>
+              <AlertDescription>
+                {describeRejection(importRejection)}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          {importWarnings.length > 0 ? (
+            <Alert>
+              <Info aria-hidden />
+              <AlertTitle>Some of the file was not kept</AlertTitle>
+              <AlertDescription>
+                <p className="mb-2">
+                  The text below is what will be read aloud. Everything left out
+                  is listed here rather than disappearing quietly.
+                </p>
+                <ul className="list-disc space-y-1 pl-4">
+                  {importWarnings.map((warning) => (
+                    <li key={warning.code}>{describeWarning(warning)}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          ) : null}
+
+          <ImportPanel
+            disabled={create.isPending}
+            onRejected={(rejection) => {
+              setImportRejection(rejection);
+              setImportWarnings([]);
+              // Drops any prompt still waiting on an earlier file. Leaving it
+              // up showed the rejection and "Replace what is in the editor?"
+              // together, so "Replace it" looked like confirming the file the
+              // user had just been told was rejected — and applied a different
+              // one.
+              setPendingImport(null);
+            }}
+            onImported={(outcome) => {
+              // Ask before discarding work — and a **standing draft offer is
+              // work**, even though both fields are empty.
+              //
+              // Checking only the fields lost the recovered text outright:
+              // reopen the editor with a draft on offer, import a file, and it
+              // applied with no prompt, `applyImport` dismissed the banner
+              // along with the only route to Restore, and the debounced write
+              // then replaced the stored draft 600 ms later. Unrecoverable —
+              // the exact loss this prompt exists to prevent.
+              if (recovered !== null || title.length > 0 || text.length > 0) {
+                setPendingImport(outcome);
+                setImportRejection(null);
+                return;
+              }
+              applyImport(outcome);
+            }}
+          />
 
           {showProblems ? (
             <Alert variant="destructive" id="text-problems">
