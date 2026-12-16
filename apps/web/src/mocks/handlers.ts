@@ -1,0 +1,249 @@
+import {
+  apiErrorSchema,
+  documentListSchema,
+  homeSummarySchema,
+  jobListSchema,
+  paginationQuerySchema,
+  sessionSchema,
+  usageSummarySchema,
+  type ApiError,
+} from "@readalong/shared/contracts";
+import {
+  isTerminalJobStatus,
+  type ApiErrorCode,
+} from "@readalong/shared/domain";
+import { PAGINATION } from "@readalong/shared/limits";
+import { delay, http, HttpResponse } from "msw";
+import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
+import { listDocuments, listJobs, readUsage } from "./repository";
+import { activeIdentityKey } from "./session";
+
+/**
+ * MSW handlers for `/api/v1`. These are the only implementation of the API in
+ * phase 1, and they are held to the same contracts the real route handlers will
+ * be: every response below is parsed through its Zod schema before it is
+ * returned, so a handler that drifts from the contract fails here rather than
+ * in a component.
+ *
+ * They deliberately do NOT fake anything the real API cannot do. No progress
+ * percentages, no synthesized audio for arbitrary text, no inferred
+ * authorization. FEATURE_ARCHITECTURE.md §1.
+ */
+
+/** Visible latency, so loading states are designed rather than theorised. */
+const LATENCY_MS = 180;
+
+const requestId = (): string => `mock_${crypto.randomUUID().slice(0, 8)}`;
+
+const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
+  UNAUTHENTICATED: 401,
+  NOT_ALLOWED: 403,
+  NOT_FOUND: 404,
+  IDEMPOTENCY_CONFLICT: 409,
+  QUOTA_EXCEEDED: 409,
+  STORAGE_EXCEEDED: 409,
+  CONCURRENCY_EXCEEDED: 409,
+  PAYLOAD_TOO_LARGE: 413,
+  VALIDATION_FAILED: 422,
+  RATE_LIMITED: 429,
+  GENERATION_DISABLED: 503,
+  DELIVERY_DISABLED: 503,
+  DEPENDENCY_UNAVAILABLE: 503,
+  RETRY_NOT_ELIGIBLE: 409,
+};
+
+/**
+ * `retryable` is the server's judgement and is stated per code, not derived
+ * from the status. `QUOTA_EXCEEDED` and `IDEMPOTENCY_CONFLICT` are both 409 and
+ * differ here, which is the whole reason the field exists.
+ */
+const RETRYABLE_BY_CODE: Record<ApiErrorCode, boolean> = {
+  UNAUTHENTICATED: false,
+  NOT_ALLOWED: false,
+  NOT_FOUND: false,
+  IDEMPOTENCY_CONFLICT: false,
+  QUOTA_EXCEEDED: false,
+  STORAGE_EXCEEDED: false,
+  CONCURRENCY_EXCEEDED: true,
+  PAYLOAD_TOO_LARGE: false,
+  VALIDATION_FAILED: false,
+  RATE_LIMITED: true,
+  GENERATION_DISABLED: true,
+  DELIVERY_DISABLED: true,
+  DEPENDENCY_UNAVAILABLE: true,
+  RETRY_NOT_ELIGIBLE: false,
+};
+
+const errorResponse = (
+  code: ApiErrorCode,
+  message: string,
+  details?: Record<string, unknown>,
+) => {
+  const body: ApiError = apiErrorSchema.parse({
+    error: {
+      code,
+      message,
+      requestId: requestId(),
+      retryable: RETRYABLE_BY_CODE[code],
+      ...(details === undefined ? {} : { details }),
+    },
+  });
+  return HttpResponse.json(body, { status: STATUS_BY_CODE[code] });
+};
+
+/**
+ * Resolve the caller. Phase 1 reads the active identity from the same local
+ * store the UI writes it to; from M05 this becomes a Clerk session. Both paths
+ * answer the same two questions, and in the same order: is there a session at
+ * all, and is that session allowed in?
+ */
+const authorize = ():
+  { ok: true; userId: string } | { ok: false; response: Response } => {
+  const key = activeIdentityKey();
+  if (key === null || !isMockIdentityKey(key)) {
+    return {
+      ok: false,
+      response: errorResponse("UNAUTHENTICATED", "No active session."),
+    };
+  }
+  const identity = MOCK_IDENTITIES[key];
+  if (!identity.allowlisted) {
+    return {
+      ok: false,
+      response: errorResponse(
+        "NOT_ALLOWED",
+        "This account is not on the allowlist.",
+      ),
+    };
+  }
+  return { ok: true, userId: identity.userId };
+};
+
+/** Newest first, with the id as a stable tie-break. ARCHITECTURE.md §7. */
+const byUpdatedAtDesc = <T extends { updatedAt: string; id: string }>(
+  a: T,
+  b: T,
+): number => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id);
+
+const paginate = <T>(items: readonly T[], offset: number, limit: number) => {
+  const page = items.slice(offset, offset + limit);
+  const nextOffset = offset + limit;
+  return {
+    items: page,
+    total: items.length,
+    offset,
+    limit,
+    nextOffset: nextOffset < items.length ? nextOffset : null,
+  };
+};
+
+/**
+ * Parse pagination, or reject the request.
+ *
+ * Rejecting matters more than it looks. Falling back to page one on a bad
+ * `offset` or an over-large `limit` means a client paging bug produces a
+ * plausible page here and first fails at M05, against the real API — which is
+ * the single thing "the mock is held to the same contracts" exists to prevent.
+ */
+const readPagination = (
+  url: URL,
+):
+  | { ok: true; offset: number; limit: number }
+  | { ok: false; response: Response } => {
+  const parsed = paginationQuerySchema.safeParse({
+    offset: url.searchParams.get("offset") ?? undefined,
+    limit: url.searchParams.get("limit") ?? undefined,
+  });
+
+  if (!parsed.success) {
+    return {
+      ok: false,
+      response: errorResponse(
+        "VALIDATION_FAILED",
+        `offset must be a non-negative integer and limit an integer from 1 to ${PAGINATION.maxPageSize}.`,
+        { issues: parsed.error.issues.map((issue) => issue.message) },
+      ),
+    };
+  }
+
+  return { ok: true, ...parsed.data };
+};
+
+export const handlers = [
+  /**
+   * The session. Unauthenticated is a 200 with `null`, not a 401: "nobody is
+   * signed in" is the expected answer on a public page, and treating it as an
+   * error puts a red entry in every visitor's console.
+   */
+  http.get("/api/v1/session", async () => {
+    await delay(LATENCY_MS);
+    const key = activeIdentityKey();
+    if (key === null || !isMockIdentityKey(key)) {
+      return HttpResponse.json(null);
+    }
+    return HttpResponse.json(sessionSchema.parse(MOCK_IDENTITIES[key]));
+  }),
+
+  http.get("/api/v1/documents", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const page = readPagination(new URL(request.url));
+    if (!page.ok) return page.response;
+    const documents = listDocuments(auth.userId).sort(byUpdatedAtDesc);
+
+    return HttpResponse.json(
+      documentListSchema.parse(paginate(documents, page.offset, page.limit)),
+    );
+  }),
+
+  http.get("/api/v1/jobs", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const page = readPagination(new URL(request.url));
+    if (!page.ok) return page.response;
+    const jobs = listJobs(auth.userId).sort(byUpdatedAtDesc);
+
+    return HttpResponse.json(
+      jobListSchema.parse(paginate(jobs, page.offset, page.limit)),
+    );
+  }),
+
+  http.get("/api/v1/usage", async () => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+    return HttpResponse.json(usageSummarySchema.parse(readUsage(auth.userId)));
+  }),
+
+  /** One request for the whole dashboard. See `homeSummarySchema`. */
+  http.get("/api/v1/home", async () => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const documents = listDocuments(auth.userId).sort(byUpdatedAtDesc);
+    const jobs = listJobs(auth.userId).sort(byUpdatedAtDesc);
+
+    return HttpResponse.json(
+      homeSummarySchema.parse({
+        recentDocuments: documents.slice(0, 4),
+        favoriteDocuments: documents.filter((document) => document.favorite),
+        // "Active" is the complement of terminal, from the shared domain
+        // definition rather than a list rewritten here. Spelling the statuses
+        // out locally had already drifted: it omitted
+        // `NEEDS_RECONCILIATION`, so a job holding a live reservation showed
+        // as money reserved beside "No generation running" — the
+        // numbers-that-do-not-agree the usage comments call worse than no
+        // dashboard. An unresolved provider call is the most active thing in
+        // the system; it is the one nobody can even cancel.
+        activeJobs: jobs.filter((job) => !isTerminalJobStatus(job.status)),
+        usage: readUsage(auth.userId),
+        documentCount: documents.length,
+      }),
+    );
+  }),
+];

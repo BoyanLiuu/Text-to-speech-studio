@@ -1,0 +1,7 @@
+packages:
+  - apps/*
+  - packages/*
+
+# `apps/worker` (M06), `packages/server` (M05) and `infrastructure/cdk` (M09)
+# are not created yet. These globs already cover the first two, so adding them
+# is a `mkdir`, not a config change. See ARCHITECTURE.md §6 for the full layout.

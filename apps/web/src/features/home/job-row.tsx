@@ -1,0 +1,80 @@
+import type { JobStage, JobSummary } from "@readalong/shared/contracts";
+import type { JobStatus } from "@readalong/shared/domain";
+import Link from "next/link";
+import { Badge } from "@/components/ui/badge";
+import { formatTimestamp } from "@/lib/format";
+
+/**
+ * One job in a list: its stages and their timestamps.
+ *
+ * There is no progress bar and no estimate, and that is a product decision
+ * rather than an omission — USER_FLOWS.md §3 forbids fabricating either,
+ * because a Polly task reports no progress and inventing one trains the user to
+ * trust a number the system does not have.
+ */
+
+const STATUS_LABEL: Record<JobStatus, string> = {
+  QUEUED: "Queued",
+  PROCESSING: "Processing",
+  SUCCEEDED: "Done",
+  PARTIAL: "Partly done",
+  FAILED: "Failed",
+  NEEDS_RECONCILIATION: "Outcome unknown",
+  CANCELLED: "Cancelled",
+};
+
+const STATUS_VARIANT: Record<
+  JobStatus,
+  "default" | "secondary" | "outline" | "destructive"
+> = {
+  QUEUED: "outline",
+  PROCESSING: "secondary",
+  SUCCEEDED: "default",
+  PARTIAL: "secondary",
+  FAILED: "destructive",
+  // Not destructive: an unknown outcome is not a failure, and colouring it like
+  // one invites a retry that could pay twice.
+  NEEDS_RECONCILIATION: "outline",
+  CANCELLED: "outline",
+};
+
+const STAGE_LABEL: Record<JobStage["state"], string> = {
+  PENDING: "queued",
+  SUBMITTING: "submitting",
+  WAITING_PROVIDER: "waiting on provider",
+  VALIDATING: "validating",
+  SUCCEEDED: "done",
+  FAILED: "failed",
+  NEEDS_RECONCILIATION: "unknown",
+  CANCELLED: "cancelled",
+};
+
+export const JobRow = ({ job }: { job: JobSummary }) => (
+  <div className="flex items-start justify-between gap-4">
+    <div className="min-w-0 space-y-1">
+      <Link
+        href={`/app/jobs?job=${job.id}`}
+        className="block truncate text-sm font-medium underline-offset-4 hover:underline"
+      >
+        {job.documentTitle}
+      </Link>
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 text-xs">
+        <span>{job.voiceId}</span>
+        {job.stages.map((stage) => (
+          <span key={stage.type}>
+            {stage.type === "AUDIO" ? "Audio" : "Timing"}:{" "}
+            {STAGE_LABEL[stage.state]}
+            {stage.diagnosticCode === null ? "" : ` (${stage.diagnosticCode})`}
+          </span>
+        ))}
+        <span>updated {formatTimestamp(job.updatedAt)}</span>
+      </div>
+    </div>
+    <Badge
+      variant={STATUS_VARIANT[job.status]}
+      className="shrink-0 text-[10px]"
+    >
+      {STATUS_LABEL[job.status]}
+    </Badge>
+  </div>
+);
