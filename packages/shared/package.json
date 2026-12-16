@@ -7,7 +7,8 @@
     "./contracts": "./src/contracts/index.ts",
     "./domain": "./src/domain/index.ts",
     "./limits": "./src/limits/index.ts",
-    "./text": "./src/text/index.ts"
+    "./text": "./src/text/index.ts",
+    "./library": "./src/library/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

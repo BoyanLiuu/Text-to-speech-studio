@@ -1,6 +1,5 @@
 import {
   apiErrorSchema,
-  documentListSchema,
   homeSummarySchema,
   jobListSchema,
   paginationQuerySchema,
@@ -9,11 +8,14 @@ import {
   type ApiError,
   createDocumentRequestSchema,
   createDocumentResponseSchema,
+  documentLibrarySchema,
+  documentQuerySchema,
 } from "@readalong/shared/contracts";
 import {
   isTerminalJobStatus,
   type ApiErrorCode,
 } from "@readalong/shared/domain";
+import { queryDocuments } from "@readalong/shared/library";
 import { PAGINATION, TEXT } from "@readalong/shared/limits";
 import {
   countUtf8Bytes,
@@ -200,14 +202,45 @@ export const handlers = [
   http.get("/api/v1/documents", async ({ request }) => {
     const auth = authorize();
     if (!auth.ok) return auth.response;
+
+    const url = new URL(request.url);
+    // Repeated `tags` parameters rather than one comma-joined value, so a tag
+    // containing a comma cannot split into two.
+    const parsed = documentQuerySchema.safeParse({
+      q: url.searchParams.get("q") ?? undefined,
+      tags: url.searchParams.getAll("tags"),
+      language: url.searchParams.get("language") ?? undefined,
+      status: url.searchParams.get("status") ?? undefined,
+      // Passed through as the raw string so the schema decides. Reading it as
+      // `=== "true"` meant any other value silently became `false`, so
+      // `?favorite=1` quietly returned only NON-favourites instead of being
+      // rejected — the plausible-wrong-answer failure that `readPagination`
+      // above exists to avoid.
+      favorite: url.searchParams.get("favorite") ?? undefined,
+      sort: url.searchParams.get("sort") ?? undefined,
+      direction: url.searchParams.get("direction") ?? undefined,
+      offset: url.searchParams.get("offset") ?? undefined,
+      limit: url.searchParams.get("limit") ?? undefined,
+    });
+
+    if (!parsed.success) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        "One or more library filters are not valid.",
+        { issues: parsed.error.issues.map((issue) => issue.message) },
+      );
+    }
+
     await delay(LATENCY_MS);
 
-    const page = readPagination(new URL(request.url));
-    if (!page.ok) return page.response;
-    const documents = listDocuments(auth.userId).sort(byUpdatedAtDesc);
-
+    // `queryDocuments` lives in `packages/shared` because it is the definition
+    // of what this endpoint means, not an implementation detail of the mock.
+    // From M05 the same semantics run as SQL, and anything specified only here
+    // would have to be rediscovered then.
     return HttpResponse.json(
-      documentListSchema.parse(paginate(documents, page.offset, page.limit)),
+      documentLibrarySchema.parse(
+        queryDocuments(listDocuments(auth.userId), parsed.data),
+      ),
     );
   }),
 

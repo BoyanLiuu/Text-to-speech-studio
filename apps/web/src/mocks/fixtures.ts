@@ -5,6 +5,7 @@ import type {
 } from "@readalong/shared/contracts";
 import { isTerminalJobStatus } from "@readalong/shared/domain";
 import { COST, RATE } from "@readalong/shared/limits";
+import { GENERATED_DOCUMENTS } from "./generated-documents";
 import { MOCK_IDENTITIES } from "./identities";
 
 /**
@@ -261,6 +262,20 @@ const JOBS_BY_OWNER: Record<string, JobSummary[]> = {
 };
 
 /**
+ * Bytes per second of synthesized audio.
+ *
+ * 8 kB/s is 64 kbps, which is what Polly's MP3 output runs at for a 24 kHz mono
+ * stream. The earlier figure of 48 kB/s implied 384 kbps — absurd for mono
+ * speech, and it put the seeded library at 257 % of the 1 GiB storage quota, so
+ * the usage meter opened reading "2.5 GB of 1.0 GB" and every generation would
+ * have failed admission the moment STORAGE_EXCEEDED is enforced. At the correct
+ * rate the same fixtures occupy about 43 % of quota.
+ *
+ * Still a fixture rather than a measurement; M10 replaces it with real sizes.
+ */
+const BYTES_PER_AUDIO_SECOND = 8 * 1024;
+
+/**
  * Bytes occupied by every audio version of a document, not just the latest.
  * `doc_meditations` carries two recordings, so a figure derived from
  * `latestVersion` alone would be wrong by a whole version — and would stay
@@ -270,13 +285,26 @@ const JOBS_BY_OWNER: Record<string, JobSummary[]> = {
  * measurements.
  */
 const STORAGE_BYTES_BY_DOCUMENT: Record<string, number> = {
-  // 2 148 000 ms as Joanna, plus an earlier 2 102 000 ms recording.
-  doc_meditations: 208_872_000,
-  doc_spanish_news: 27_721_728,
-  doc_release_notes: 19_759_104,
-  doc_long_essay: 478_248_960,
+  // The generated library, at the same rough 48 kB per audio second. Spread in
+  // first so a hand-written entry below still wins if ids ever collide.
+  ...Object.fromEntries(
+    GENERATED_DOCUMENTS.map((document) => [
+      document.id,
+      Math.round(
+        ((document.latestVersion?.durationMs ?? 0) / 1000) *
+          BYTES_PER_AUDIO_SECOND,
+      ),
+    ]),
+  ),
+  // Each of these is duration × 8 kB/s, rounded. `doc_meditations` counts two
+  // recordings: 2 148 000 ms as Joanna plus an earlier 2 102 000 ms take, which
+  // is why a figure derived from `latestVersion` alone was wrong.
+  doc_meditations: 34_000_000,
+  doc_spanish_news: 4_620_288,
+  doc_release_notes: 3_293_184,
+  doc_long_essay: 79_708_160,
   doc_untitled_draft: 0,
-  doc_reader_poetry: 14_057_472,
+  doc_reader_poetry: 2_342_912,
 };
 
 /**
@@ -347,8 +375,15 @@ export const deriveUsage = (
   };
 };
 
-export const seedDocuments = (userId: string): DocumentSummary[] =>
-  structuredClone(DOCUMENTS_BY_OWNER[userId] ?? []);
+export const seedDocuments = (userId: string): DocumentSummary[] => {
+  const hand = structuredClone(DOCUMENTS_BY_OWNER[userId] ?? []);
+  // Only the primary identity gets the bulk library. The second one stays small
+  // on purpose: it is there to demonstrate owner scoping, and that is clearest
+  // when its library is visibly, obviously different rather than merely
+  // differently ordered.
+  if (userId !== MOCK_IDENTITIES.boyan.userId) return hand;
+  return [...hand, ...structuredClone(GENERATED_DOCUMENTS)];
+};
 
 export const seedJobs = (userId: string): JobSummary[] =>
   structuredClone(JOBS_BY_OWNER[userId] ?? []);

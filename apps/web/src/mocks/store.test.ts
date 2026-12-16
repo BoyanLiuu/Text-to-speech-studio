@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SESSION_KEY } from "./keys";
+import { SESSION_KEY, preferenceKey } from "./keys";
 import {
   STORE_VERSION,
   countStoredKeys,
@@ -81,6 +81,38 @@ describe("account scoping", () => {
     // outcome as the test above, reached through the version path instead.
     expect(SESSION_KEY).not.toContain(STORE_VERSION);
     expect(discardStaleVersions()).toBe(0);
+  });
+});
+
+describe("what the sweeps must not touch", () => {
+  it("keeps device preferences through the stale-version sweep", () => {
+    // The bug: `readalong:library-view` carried the app prefix but not the
+    // record version, so `discardStaleVersions` — which runs on every app start
+    // — classified it as stale and deleted it. The library's chosen view
+    // reverted to list on every single load, and every future preference would
+    // have done the same.
+    window.localStorage.setItem(preferenceKey("library-view"), "grid");
+    window.localStorage.setItem(`readalong:v0:${ALICE}:documents`, "[]");
+
+    expect(discardStaleVersions()).toBe(1);
+
+    expect(window.localStorage.getItem(preferenceKey("library-view"))).toBe(
+      "grid",
+    );
+  });
+
+  it("keeps device preferences through a full reset", () => {
+    // A preference describes the browser, not the account, so clearing an
+    // account's data should not rearrange the furniture.
+    window.localStorage.setItem(preferenceKey("library-view"), "grid");
+    writeCollection(ALICE, "documents", [{ id: "doc_alice" }]);
+
+    resetStore();
+
+    expect(window.localStorage.getItem(preferenceKey("library-view"))).toBe(
+      "grid",
+    );
+    expect(readCollection(ALICE, "documents", [])).toEqual([]);
   });
 });
 

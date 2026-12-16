@@ -1,22 +1,15 @@
 import type { Metadata } from "next";
-import { MilestonePlaceholder } from "@/components/milestone-placeholder";
+import { Suspense } from "react";
+import { LibraryView } from "@/features/library/library-view";
 
 export const metadata: Metadata = { title: "Library" };
 
 export default function LibraryPage() {
+  // `useSearchParams` requires a Suspense boundary, because the filters are read
+  // from the URL on the client and the shell can be prerendered without them.
   return (
-    <MilestonePlaceholder milestone="M02" title="Library">
-      <p>
-        Every document, as a list or a grid, with title search, tag, language,
-        status and favourite filters, and server pagination with a stable sort.
-        D020.
-      </p>
-      <p>
-        Local reading progress stays per item here. Sorting or filtering the
-        whole library by progress is deliberately deferred — progress lives only
-        on this device, so the server cannot order by it without a data pipeline
-        that does not exist.
-      </p>
-    </MilestonePlaceholder>
+    <Suspense fallback={null}>
+      <LibraryView />
+    </Suspense>
   );
 }

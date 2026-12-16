@@ -120,6 +120,23 @@ describe("usage", () => {
     );
   });
 
+  it("seeds a library that fits inside the storage quota", () => {
+    // The bug: the seeded library occupied 257 % of the 1 GiB quota, because
+    // the bytes-per-second fixture implied 384 kbps for mono speech. The home
+    // meter opened reading "2.5 GB of 1.0 GB" — the numbers-that-disagree
+    // failure the usage derivation exists to avoid — and every generation would
+    // have failed admission once STORAGE_EXCEEDED is enforced.
+    //
+    // Asserted rather than spot-checked so that adding fixtures cannot quietly
+    // push it back over.
+    const usage = readUsage(BOYAN);
+    expect(usage.storage.usedBytes).toBeLessThan(usage.storage.quotaBytes);
+    // And comfortably so, with room for the documents a reviewer creates.
+    expect(usage.storage.usedBytes).toBeLessThan(
+      usage.storage.quotaBytes * 0.6,
+    );
+  });
+
   it("follows the stored records rather than the fixtures", () => {
     // The bug: usage derived from the fixture module, so the storage figure
     // stays frozen while the library empties. A mock backend exists to expose

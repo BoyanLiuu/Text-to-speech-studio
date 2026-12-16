@@ -241,3 +241,109 @@ export const createDocumentResponseSchema = z.object({
 export type CreateDocumentResponse = z.infer<
   typeof createDocumentResponseSchema
 >;
+
+/* ------------------------------------------------------- library querying */
+
+/**
+ * How the library is sorted. Every one of these is applied with the document
+ * id as a secondary key — ARCHITECTURE.md §7 requires a stable sort, and
+ * without the tie-break two documents sharing a timestamp can swap places
+ * between page one and page two, so one is shown twice and another never.
+ */
+export const DOCUMENT_SORTS = [
+  "updated",
+  "created",
+  "title",
+  "duration",
+] as const;
+export type DocumentSort = (typeof DOCUMENT_SORTS)[number];
+
+export const SORT_DIRECTIONS = ["asc", "desc"] as const;
+export type SortDirection = (typeof SORT_DIRECTIONS)[number];
+
+/**
+ * Recording status, as a filter. These are the states the library row already
+ * distinguishes, named so the filter and the badge cannot disagree:
+ *
+ * - `ready` — a complete recording that still matches the current text
+ * - `outdated` — a recording whose text has been edited since
+ * - `partial` — audio without timing, or timing without audio
+ * - `none` — never generated
+ */
+export const DOCUMENT_STATUSES = [
+  "ready",
+  "outdated",
+  "partial",
+  "none",
+] as const;
+export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
+
+/**
+ * The library's query, which is also its URL.
+ *
+ * Every field is optional and the defaults are the unfiltered view, so an empty
+ * query string and a fully-specified one that happens to match it behave
+ * identically. That matters because the filters live in the URL
+ * (ARCHITECTURE.md §6): a shared or bookmarked link has to reproduce the view,
+ * and the back button has to undo one filter rather than the whole page.
+ */
+export const documentQuerySchema = z.object({
+  /** Title substring, case- and accent-insensitive. */
+  q: z.string().trim().max(200).optional(),
+  /**
+   * All listed tags must be present — narrowing, not widening.
+   *
+   * Bounded in both directions, because from M05 each tag becomes a predicate
+   * against Postgres: an unbounded array let `?tags=a&tags=b…` repeated a few
+   * thousand times through, and the real endpoint would have accepted it too.
+   * The element cap matches the tag-name limit the UI allows.
+   */
+  tags: z.array(z.string().max(64)).max(32).default([]),
+  /** Matches a document with **any** version in this language. §7. */
+  language: z.string().optional(),
+  status: z.enum(DOCUMENT_STATUSES).optional(),
+  /**
+   * Accepts a boolean or the exact strings `"true"`/`"false"`, and rejects
+   * anything else rather than treating it as false. A query string only ever
+   * carries text, and a silently-coerced `?favorite=1` returned the opposite of
+   * what it asked for.
+   */
+  favorite: z
+    .union([z.boolean(), z.enum(["true", "false"])])
+    .transform((value) => value === true || value === "true")
+    .optional(),
+  sort: z.enum(DOCUMENT_SORTS).default("updated"),
+  direction: z.enum(SORT_DIRECTIONS).default("desc"),
+  offset: z.coerce.number().int().nonnegative().default(0),
+  limit: z.coerce
+    .number()
+    .int()
+    .positive()
+    .max(PAGINATION.maxPageSize)
+    .default(PAGINATION.defaultPageSize),
+});
+export type DocumentQuery = z.infer<typeof documentQuerySchema>;
+
+/**
+ * The facets the library offers, counted over the owner's whole collection
+ * rather than the current page.
+ *
+ * Returned with the list so the filter controls can be built from what exists
+ * instead of a hardcoded set — and so a tag with no documents left does not
+ * linger as an option that returns nothing.
+ */
+export const documentFacetsSchema = z.object({
+  tags: z.array(z.object({ name: z.string(), count: z.number().int() })),
+  languages: z.array(z.object({ code: z.string(), count: z.number().int() })),
+  favoriteCount: z.number().int().nonnegative(),
+});
+export type DocumentFacets = z.infer<typeof documentFacetsSchema>;
+
+export const documentLibrarySchema = paginatedSchema(
+  documentSummarySchema,
+).extend({
+  facets: documentFacetsSchema,
+  /** Total before filtering, so the empty state can tell "no documents" from "no matches". */
+  unfilteredTotal: z.number().int().nonnegative(),
+});
+export type DocumentLibrary = z.infer<typeof documentLibrarySchema>;

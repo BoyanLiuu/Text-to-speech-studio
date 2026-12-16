@@ -1,4 +1,10 @@
-import { KEY_PREFIX, SESSION_KEY, STORE_VERSION, storeKey } from "./keys";
+import {
+  KEY_PREFIX,
+  PREFERENCE_PREFIX,
+  SESSION_KEY,
+  STORE_VERSION,
+  storeKey,
+} from "./keys";
 
 /**
  * The mock persistence layer: versioned, account-scoped records behind a
@@ -35,9 +41,19 @@ import { KEY_PREFIX, SESSION_KEY, STORE_VERSION, storeKey } from "./keys";
 
 export { STORE_VERSION, storeKey };
 
-/** Matches a record key this module owns, at any version, for any user. */
+/**
+ * Matches a *record* key this module owns, at any version, for any user.
+ *
+ * Two things carrying the `readalong:` prefix are deliberately not records and
+ * must survive both the stale sweep and a reset: the session, which decides who
+ * the user is, and device preferences, which describe the browser rather than
+ * the account. Treating a preference as a record deleted the library's chosen
+ * view on every app start.
+ */
 const isOwnedKey = (key: string): boolean =>
-  key.startsWith(`${KEY_PREFIX}:`) && key !== SESSION_KEY;
+  key.startsWith(`${KEY_PREFIX}:`) &&
+  key !== SESSION_KEY &&
+  !key.startsWith(PREFERENCE_PREFIX);
 
 /** Matches a record key belonging to a version other than the current one. */
 const isStaleKey = (key: string): boolean =>

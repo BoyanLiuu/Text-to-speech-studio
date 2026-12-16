@@ -35,3 +35,23 @@ export const storeKey = (userId: string, collection: string): string =>
  * the value that decides who the account is.
  */
 export const SESSION_KEY = `${KEY_PREFIX}:session`;
+
+/**
+ * Device preferences — a chosen view mode, later a reader theme and font size.
+ *
+ * They get their own prefix because they are neither records nor the session,
+ * and the record sweep would otherwise eat them: `discardStaleVersions` removes
+ * every `readalong:` key not carrying the current record version, so
+ * `readalong:library-view` was deleted on every app start and the chosen view
+ * silently reverted. Naming it `readalong:v1:…` would have fixed that and
+ * created a worse problem — a record-version bump would reset preferences that
+ * have no shape to migrate.
+ *
+ * Unversioned and un-scoped by account on purpose: these describe the device,
+ * not the person, so switching identity should not change how the library is
+ * laid out.
+ */
+export const PREFERENCE_PREFIX = `${KEY_PREFIX}:pref:`;
+
+export const preferenceKey = (name: string): string =>
+  `${PREFERENCE_PREFIX}${name}`;
