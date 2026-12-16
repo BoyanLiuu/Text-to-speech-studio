@@ -7,15 +7,28 @@ import {
   sessionSchema,
   usageSummarySchema,
   type ApiError,
+  createDocumentRequestSchema,
+  createDocumentResponseSchema,
 } from "@readalong/shared/contracts";
 import {
   isTerminalJobStatus,
   type ApiErrorCode,
 } from "@readalong/shared/domain";
-import { PAGINATION } from "@readalong/shared/limits";
+import { PAGINATION, TEXT } from "@readalong/shared/limits";
+import {
+  countUtf8Bytes,
+  describeProblem,
+  hashCanonicalText,
+  validateDraft,
+} from "@readalong/shared/text";
 import { delay, http, HttpResponse } from "msw";
 import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
-import { listDocuments, listJobs, readUsage } from "./repository";
+import {
+  listDocuments,
+  listJobs,
+  readUsage,
+  saveDocuments,
+} from "./repository";
 import { activeIdentityKey } from "./session";
 
 /**
@@ -244,6 +257,102 @@ export const handlers = [
         usage: readUsage(auth.userId),
         documentCount: documents.length,
       }),
+    );
+  }),
+  /**
+   * Create a document.
+   *
+   * The server does the work the client cannot be trusted with, exactly as the
+   * real one will (FEATURE_ARCHITECTURE.md §2):
+   *
+   *  - **Re-validates** through the same `validateDraft` the editor used, so a
+   *    draft the editor accepted cannot be rejected here for an unseen reason —
+   *    and a client that skipped validation entirely is still refused.
+   *  - **Recomputes the hash** over canonical UTF-8 rather than accepting one.
+   *    A client hashing different bytes than it sent would bind a recording to
+   *    text nobody has.
+   *  - **Returns the real measurements**, which may differ from what the editor
+   *    showed: normalization composes, folds and trims.
+   */
+  http.post("/api/v1/documents", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return errorResponse("VALIDATION_FAILED", "Body is not valid JSON.");
+    }
+
+    const parsed = createDocumentRequestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return errorResponse("VALIDATION_FAILED", "Expected a title and text.");
+    }
+
+    // Raw byte ceiling first, before normalizing — the same order the real
+    // server uses, so an oversize payload is refused without being decoded and
+    // composed first.
+    //
+    // Measured in UTF-8 **bytes**, not `text.length`. Comparing UTF-16 units
+    // against a byte limit under-enforces by up to 3×: a 600 000-character
+    // Japanese paste is about 1.8 MB of UTF-8 but only 600 000 units, so it
+    // sailed past this guard and was then fully composed and scanned — the
+    // exact work the guard exists to skip — before coming back as a 422 rather
+    // than a 413.
+    // Title **and** text. Measuring only the text left the title unbounded past
+    // this point, so an oversize one was normalized and scanned before the
+    // length rule caught it. The schema now caps the title as well; both guards
+    // are kept, because the schema bound is a payload ceiling and this one is
+    // the product's.
+    const rawBytes =
+      countUtf8Bytes(parsed.data.text) + countUtf8Bytes(parsed.data.title);
+    if (rawBytes > TEXT.maxRawFileBytes) {
+      return errorResponse(
+        "PAYLOAD_TOO_LARGE",
+        `This text is over the ${(TEXT.maxRawFileBytes / 1024 / 1024).toFixed(0)} MB upload limit.`,
+      );
+    }
+
+    const validation = validateDraft(parsed.data.title, parsed.data.text);
+    if (!validation.ok) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        validation.problems.map(describeProblem).join(" "),
+        { problems: validation.problems },
+      );
+    }
+
+    await delay(LATENCY_MS);
+
+    const hash = await hashCanonicalText(validation.text);
+    const now = new Date().toISOString();
+    const document = {
+      id: `doc_${crypto.randomUUID().slice(0, 8)}`,
+      title: validation.title,
+      codePointCount: validation.measurements.codePointCount,
+      languageCodes: [],
+      tags: [],
+      favorite: false,
+      audioVersionCount: 0,
+      latestVersion: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    saveDocuments(auth.userId, [document, ...listDocuments(auth.userId)]);
+
+    return HttpResponse.json(
+      createDocumentResponseSchema.parse({
+        document,
+        canonical: {
+          hash,
+          normalizationVersion: validation.normalizationVersion,
+          codePointCount: validation.measurements.codePointCount,
+          utf8ByteCount: validation.measurements.utf8ByteCount,
+        },
+      }),
+      { status: 201 },
     );
   }),
 ];

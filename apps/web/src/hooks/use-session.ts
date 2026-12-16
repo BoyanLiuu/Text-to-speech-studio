@@ -4,12 +4,14 @@ import { sessionSchema, type Session } from "@readalong/shared/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { apiGetNullable } from "@/lib/api-client";
+import { clearDraft } from "@/features/editor/draft-store";
 import {
+  activeIdentityKey,
   signIn as writeSignIn,
   signOut as writeSignOut,
   subscribeToSession,
 } from "@/mocks/session";
-import type { MockIdentityKey } from "@/mocks/identities";
+import { MOCK_IDENTITIES, type MockIdentityKey } from "@/mocks/identities";
 
 export const sessionQueryKey = ["session"] as const;
 
@@ -62,6 +64,22 @@ export const useSessionActions = () => {
     },
     signOut: () => {
       queryClient.clear();
+
+      // An unsaved draft is private by definition, and phase 1's sign-in needs
+      // no credential — so on a shared device the next person could pick an
+      // identity and be offered back the previous one's unfinished text. The
+      // document records carry the same exposure and are left alone (they are
+      // fixtures); a half-written draft is the one thing here nobody intended
+      // anyone else to see.
+      //
+      // The identity is read from the store at click time, **not** from the
+      // session query's render-time data. The sign-out button renders before
+      // that query resolves, so clicking it in the first few hundred
+      // milliseconds of a page load left `userId` null and skipped the clear
+      // entirely — exactly the window the exposure lives in.
+      const key = activeIdentityKey();
+      if (key !== null) clearDraft(MOCK_IDENTITIES[key].userId);
+
       writeSignOut();
     },
   };

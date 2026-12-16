@@ -108,3 +108,45 @@ export const apiGetNullable = async <T extends z.ZodType>(
   if (!parsed.success) throw new ApiContractError(path, parsed.error);
   return parsed.data;
 };
+
+/**
+ * A mutation. Separate from `apiGet` rather than a shared helper with a method
+ * parameter, because the two differ in more than the verb: this sends a body,
+ * never caches, and its failures are the ones the UI has to explain in detail
+ * rather than retry.
+ */
+export const apiPost = async <T extends z.ZodType>(
+  path: string,
+  body: unknown,
+  schema: T,
+  init?: { signal?: AbortSignal; idempotencyKey?: string },
+): Promise<z.infer<T>> => {
+  const response = await fetch(path, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      // Generation will require this (ARCHITECTURE.md §8); creating a document
+      // does not, so it is sent only when a caller supplies one.
+      ...(init?.idempotencyKey === undefined
+        ? {}
+        : { "idempotency-key": init.idempotencyKey }),
+    },
+    body: JSON.stringify(body),
+    cache: "no-store",
+    signal: init?.signal,
+  });
+
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch (cause) {
+    throw new ApiContractError(path, cause);
+  }
+
+  if (!response.ok) parseErrorBody(response.status, payload);
+
+  const parsed = schema.safeParse(payload);
+  if (!parsed.success) throw new ApiContractError(path, parsed.error);
+  return parsed.data;
+};

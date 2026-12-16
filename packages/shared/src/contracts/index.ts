@@ -190,3 +190,54 @@ export const homeSummarySchema = z.object({
   documentCount: z.number().int().nonnegative(),
 });
 export type HomeSummary = z.infer<typeof homeSummarySchema>;
+
+/* ---------------------------------------------------- creating a document */
+
+/**
+ * What the browser sends to create a document.
+ *
+ * `text` is the **raw** editor contents, not canonical text. The server
+ * normalizes and hashes it itself rather than trusting a client-supplied hash
+ * (FEATURE_ARCHITECTURE.md §2) — a client that computed the hash over different
+ * bytes than it sent would bind a recording to text nobody has.
+ *
+ * The limits are not duplicated here. `validateDraft` in `../text` holds them
+ * once, and both the editor and the handler call it, so a document the editor
+ * accepted cannot be one the server rejects for a reason the editor did not
+ * know about.
+ */
+export const createDocumentRequestSchema = z.object({
+  /**
+   * Bounded here, generously, as a **payload** limit — not the product limit.
+   * `validateDraft` enforces the real 200-character ceiling on normalized text;
+   * this only stops an unbounded string reaching the normalizer at all. An
+   * untyped `z.string()` let a 50 MB title past the raw-size guard (which
+   * measured `text` alone) and be fully NFC-composed and scanned before
+   * `TITLE_TOO_LONG` fired — exactly the work that guard exists to skip.
+   */
+  title: z.string().max(4096),
+  text: z.string(),
+});
+export type CreateDocumentRequest = z.infer<typeof createDocumentRequestSchema>;
+
+/**
+ * The created document, plus what normalization made of its text.
+ *
+ * The measurements come back rather than being assumed: normalization can
+ * change the length — composing jamo, folding CRLF, trimming edges — and the
+ * editor showed a count taken before any of that. Returning the real numbers is
+ * what lets the document page agree with the server instead of with the
+ * keystrokes.
+ */
+export const createDocumentResponseSchema = z.object({
+  document: documentSummarySchema,
+  canonical: z.object({
+    hash: z.string().regex(/^[0-9a-f]{64}$/u),
+    normalizationVersion: z.number().int().positive(),
+    codePointCount: z.number().int().nonnegative(),
+    utf8ByteCount: z.number().int().nonnegative(),
+  }),
+});
+export type CreateDocumentResponse = z.infer<
+  typeof createDocumentResponseSchema
+>;
