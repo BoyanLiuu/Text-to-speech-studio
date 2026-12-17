@@ -1,4 +1,5 @@
 import type {
+  AudioVersion,
   DocumentSummary,
   JobSummary,
   UsageSummary,
@@ -262,52 +263,6 @@ const JOBS_BY_OWNER: Record<string, JobSummary[]> = {
 };
 
 /**
- * Bytes per second of synthesized audio.
- *
- * 8 kB/s is 64 kbps, which is what Polly's MP3 output runs at for a 24 kHz mono
- * stream. The earlier figure of 48 kB/s implied 384 kbps — absurd for mono
- * speech, and it put the seeded library at 257 % of the 1 GiB storage quota, so
- * the usage meter opened reading "2.5 GB of 1.0 GB" and every generation would
- * have failed admission the moment STORAGE_EXCEEDED is enforced. At the correct
- * rate the same fixtures occupy about 43 % of quota.
- *
- * Still a fixture rather than a measurement; M10 replaces it with real sizes.
- */
-const BYTES_PER_AUDIO_SECOND = 8 * 1024;
-
-/**
- * Bytes occupied by every audio version of a document, not just the latest.
- * `doc_meditations` carries two recordings, so a figure derived from
- * `latestVersion` alone would be wrong by a whole version — and would stay
- * wrong in the one direction that matters, under-reporting what a delete frees.
- *
- * Roughly 48 kB per audio second, a 24 kHz mono MP3. These are fixtures, not
- * measurements.
- */
-const STORAGE_BYTES_BY_DOCUMENT: Record<string, number> = {
-  // The generated library, at the same rough 48 kB per audio second. Spread in
-  // first so a hand-written entry below still wins if ids ever collide.
-  ...Object.fromEntries(
-    GENERATED_DOCUMENTS.map((document) => [
-      document.id,
-      Math.round(
-        ((document.latestVersion?.durationMs ?? 0) / 1000) *
-          BYTES_PER_AUDIO_SECOND,
-      ),
-    ]),
-  ),
-  // Each of these is duration × 8 kB/s, rounded. `doc_meditations` counts two
-  // recordings: 2 148 000 ms as Joanna plus an earlier 2 102 000 ms take, which
-  // is why a figure derived from `latestVersion` alone was wrong.
-  doc_meditations: 34_000_000,
-  doc_spanish_news: 4_620_288,
-  doc_release_notes: 3_293_184,
-  doc_long_essay: 79_708_160,
-  doc_untitled_draft: 0,
-  doc_reader_poetry: 2_342_912,
-};
-
-/**
  * Usage is derived from the caller's *stored* documents and jobs, never from
  * the fixture maps above. Two reasons:
  *
@@ -321,6 +276,7 @@ const STORAGE_BYTES_BY_DOCUMENT: Record<string, number> = {
 export const deriveUsage = (
   documents: readonly DocumentSummary[],
   jobs: readonly JobSummary[],
+  versions: readonly AudioVersion[],
   period: string,
 ): UsageSummary => {
   // A reservation is held for anything not yet settled, which includes a job
@@ -337,13 +293,14 @@ export const deriveUsage = (
 
   const cap = COST.monthlySynthesisCapMicrodollars;
 
-  // Storage is summed per *document*, from a side table, because
-  // `DocumentSummary` only carries the latest version — and `doc_meditations`
-  // has two. Deriving from `latestVersion.durationMs` under-reported every
-  // older recording, so deleting a document freed less than it represented and
-  // the figure drifted from the thing it describes.
-  const usedBytes = documents.reduce(
-    (total, document) => total + (STORAGE_BYTES_BY_DOCUMENT[document.id] ?? 0),
+  // Summed from the version records themselves, which each carry the bytes they
+  // occupy. Earlier versions of this derived from `latestVersion.durationMs`
+  // (under-reporting every older recording) and then from a static table keyed
+  // by document (which never moved when one recording of two was deleted).
+  // Counting the things that actually take up space is the only version of this
+  // that stays true.
+  const usedBytes = versions.reduce(
+    (total, version) => total + version.sizeBytes,
     0,
   );
 

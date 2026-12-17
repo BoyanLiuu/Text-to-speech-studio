@@ -4,8 +4,10 @@ import {
   listDocuments,
   listJobs,
   readUsage,
+  listVersions,
   saveDocuments,
   saveJobs,
+  saveVersions,
 } from "./repository";
 import { resetStore } from "./store";
 
@@ -139,13 +141,29 @@ describe("usage", () => {
 
   it("follows the stored records rather than the fixtures", () => {
     // The bug: usage derived from the fixture module, so the storage figure
-    // stays frozen while the library empties. A mock backend exists to expose
+    // stayed frozen while the library emptied. A mock backend exists to expose
     // this class of incoherence, not to hide it.
     const before = readUsage(BOYAN).storage.usedBytes;
     expect(before).toBeGreaterThan(0);
 
+    // Both collections, because that is what deleting a document does — the
+    // handler removes the recordings first and the document after.
+    saveVersions(BOYAN, []);
     saveDocuments(BOYAN, []);
 
     expect(readUsage(BOYAN).storage.usedBytes).toBe(0);
+  });
+
+  it("still counts a recording whose document is gone", () => {
+    // FEATURE_ARCHITECTURE §4: never pretend bytes do not exist. An orphaned
+    // version record means the audio is still occupying space, so it must keep
+    // counting against the quota — the alternative is a storage figure that
+    // under-reports exactly when something went wrong.
+    const versions = listVersions(BOYAN);
+    expect(versions.length).toBeGreaterThan(0);
+
+    saveDocuments(BOYAN, []);
+
+    expect(readUsage(BOYAN).storage.usedBytes).toBeGreaterThan(0);
   });
 });

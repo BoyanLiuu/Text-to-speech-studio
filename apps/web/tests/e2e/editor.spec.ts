@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { SESSION_KEY } from "../../src/mocks/keys";
+import { SESSION_KEY, storeKey } from "../../src/mocks/keys";
 
 /**
  * The editor states USER_FLOWS.md §8 requires of this slice: **empty**,
@@ -334,7 +334,10 @@ test("typing does not destroy the draft being offered", async ({ page }) => {
   // copy is the one that survives a reload.
   const stored = await page.evaluate(
     (key) => window.localStorage.getItem(key),
-    `readalong:v1:user_mock_boyan:editor-draft`,
+    // Derived, never spelled out. A literal `readalong:v1:…` silently stopped
+    // matching when the record version was bumped, and the test then asserted
+    // against a key nothing writes.
+    storeKey("user_mock_boyan", "editor-draft"),
   );
   expect(stored).toContain("The original paragraph.");
   expect(stored).not.toContain('"text":"x"');

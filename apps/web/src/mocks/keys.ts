@@ -15,7 +15,14 @@ export const KEY_PREFIX = "readalong";
  * first-class, and the whole store is deleted at M05 when PostgreSQL takes
  * over.
  */
-export const STORE_VERSION = "v1";
+export const STORE_VERSION = "v2";
+// v1 → v2 at M02 slice 5: records gained a `versions` collection and a `texts`
+// collection. Because seeding is guarded by a per-owner sentinel, a browser
+// holding v1 records would never have received either — the document page would
+// have shown "No recordings yet" while the library row advertised two, and both
+// delete endpoints would have answered NOT_FOUND for recordings the library
+// listed. Bumping the version discards the old records and re-seeds, which is
+// exactly what the version in the key is for.
 
 /** `readalong:v1:user_mock_boyan:documents` */
 export const storeKey = (userId: string, collection: string): string =>

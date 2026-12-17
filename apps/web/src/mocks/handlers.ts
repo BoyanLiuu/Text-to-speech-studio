@@ -8,8 +8,12 @@ import {
   type ApiError,
   createDocumentRequestSchema,
   createDocumentResponseSchema,
+  deletionResultSchema,
+  documentDetailSchema,
   documentLibrarySchema,
   documentQuerySchema,
+  documentSummarySchema,
+  updateDocumentRequestSchema,
   estimateRequestSchema,
   estimateResponseSchema,
   voiceCatalogSchema,
@@ -21,6 +25,7 @@ import {
 import { queryDocuments } from "@readalong/shared/library";
 import { PAGINATION, TEXT } from "@readalong/shared/limits";
 import {
+  countCodePoints,
   countUtf8Bytes,
   describeIssue,
   describeProblem,
@@ -39,10 +44,15 @@ import {
 import { delay, http, HttpResponse } from "msw";
 import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
 import {
+  deleteText,
   listDocuments,
   listJobs,
+  listVersions,
+  readText,
   readUsage,
   saveDocuments,
+  saveVersions,
+  writeText,
 } from "./repository";
 import { activeIdentityKey } from "./session";
 
@@ -62,6 +72,40 @@ import { activeIdentityKey } from "./session";
 const LATENCY_MS = 180;
 
 const requestId = (): string => `mock_${crypto.randomUUID().slice(0, 8)}`;
+
+/**
+ * Body text for a seeded fixture document.
+ *
+ * The fixtures declare a `codePointCount` and a duration but carry no prose —
+ * they were written to make list states reachable, not to be read. This
+ * produces filler of **exactly** the declared length, so the count the library
+ * shows, the duration, and the storage figure all continue to agree; a shorter
+ * or longer body would make the document page contradict the list it came from.
+ *
+ * It is filler and says so in the text itself. Nothing here is presented as
+ * something a person wrote, and no audio is attached to it — the rule about not
+ * pairing mismatched audio with text bites at M03, where the reader needs
+ * genuinely matched fixtures.
+ *
+ * A document created through the editor carries its own real text and never
+ * reaches this.
+ */
+const placeholderTextFor = (document: {
+  title: string;
+  codePointCount: number;
+}): string => {
+  const opening = `${document.title}. This is placeholder text for a seeded example document; it was never written by anyone and carries no recording of its own. `;
+  const filler =
+    "Sample sentences continue from here so that the length matches what the library reports. ";
+
+  let text = opening;
+  while (countCodePoints(text) < document.codePointCount) text += filler;
+
+  // Trimmed to the exact declared length, by code points rather than by
+  // `slice`, which counts UTF-16 units and would cut an astral character in
+  // half — producing the lone surrogate that normalization rejects.
+  return [...text].slice(0, document.codePointCount).join("");
+};
 
 const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   UNAUTHENTICATED: 401,
@@ -387,6 +431,9 @@ export const handlers = [
     };
 
     saveDocuments(auth.userId, [document, ...listDocuments(auth.userId)]);
+    // The canonical text, so the document page shows what was written rather
+    // than falling through to fixture filler.
+    writeText(auth.userId, document.id, validation.text);
 
     return HttpResponse.json(
       createDocumentResponseSchema.parse({
@@ -512,6 +559,283 @@ export const handlers = [
           codePointCount,
           available,
         ),
+      }),
+    );
+  }),
+  /** One document, with every recording and the jobs that produced them. */
+  http.get("/api/v1/documents/:id", async ({ params }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const id = String(params.id);
+    const document = listDocuments(auth.userId).find(
+      (entry) => entry.id === id,
+    );
+    // 404, never 403, for a document belonging to someone else. An id that
+    // exists is not information a non-owner is entitled to.
+    if (document === undefined) {
+      return errorResponse("NOT_FOUND", "No such document.");
+    }
+
+    const versions = listVersions(auth.userId)
+      .filter((version) => version.documentId === id)
+      .sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+      );
+
+    const activity = listJobs(auth.userId)
+      .filter((job) => job.documentId === id)
+      .sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+      );
+
+    // The real body when one was stored — which is every document created
+    // through the editor. Only the seeded fixtures, which carry a character
+    // count and no prose, fall through to filler.
+    const stored = readText(auth.userId, id);
+    const currentText = stored ?? placeholderTextFor(document);
+    const currentTextHash = await hashCanonicalText(currentText);
+
+    return HttpResponse.json(
+      documentDetailSchema.parse({
+        document,
+        currentText,
+        currentTextHash,
+        // A CURRENT version's snapshot hash is made to equal the current text's
+        // hash. Phase 1 stores no snapshots, so `compatibility` is the
+        // authority and the hash is derived from it — the reverse of production,
+        // where the hash is the authority and compatibility is derived. Without
+        // this the response claimed an OUTDATED version's snapshot hashed to the
+        // current text, so anything comparing the two got the opposite answer
+        // from the flag beside it.
+        versions: versions.map((version) =>
+          version.compatibility === "CURRENT"
+            ? { ...version, snapshotHash: currentTextHash }
+            : version,
+        ),
+        activity,
+      }),
+    );
+  }),
+
+  /** Rename, favourite, retag. Each field independent — see the request schema. */
+  http.patch("/api/v1/documents/:id", async ({ params, request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return errorResponse("VALIDATION_FAILED", "Body is not valid JSON.");
+    }
+
+    const parsed = updateDocumentRequestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return errorResponse("VALIDATION_FAILED", "Unrecognised fields.");
+    }
+
+    const documents = listDocuments(auth.userId);
+    const index = documents.findIndex(
+      (entry) => entry.id === String(params.id),
+    );
+    if (index === -1) return errorResponse("NOT_FOUND", "No such document.");
+
+    const existing = documents[index];
+    let title = existing.title;
+
+    if (parsed.data.title !== undefined) {
+      // Validated through the same rule the editor uses, so a title the editor
+      // would refuse cannot be set by a rename.
+      const validation = validateDraft(parsed.data.title, "placeholder");
+      if (!validation.ok) {
+        const titleProblems = validation.problems.filter((problem) =>
+          problem.code.startsWith("TITLE_"),
+        );
+        if (titleProblems.length > 0) {
+          return errorResponse(
+            "VALIDATION_FAILED",
+            titleProblems.map(describeProblem).join(" "),
+          );
+        }
+      }
+      title = validation.ok ? validation.title : existing.title;
+    }
+
+    const updated = {
+      ...existing,
+      title,
+      favorite: parsed.data.favorite ?? existing.favorite,
+      tags: parsed.data.tags ?? existing.tags,
+      updatedAt: new Date().toISOString(),
+    };
+
+    documents[index] = updated;
+    saveDocuments(auth.userId, documents);
+    await delay(LATENCY_MS);
+
+    return HttpResponse.json(documentSummarySchema.parse(updated));
+  }),
+
+  /**
+   * Delete one recording.
+   *
+   * Two phases, as FEATURE_ARCHITECTURE.md §4 requires: the version is marked
+   * `DELETING` and *stays listed*, then the assets go, then — and only then —
+   * the quota is released and the record removed. There is no S3 here to fail,
+   * but the states have to exist in phase 1 or the UI gets designed against an
+   * instant deletion that the real one is not.
+   *
+   * `confirm=true` performs the second phase. The UI calls both in sequence; a
+   * real client would be told the first phase succeeded and poll.
+   */
+  http.delete("/api/v1/audio-versions/:id", async ({ params, request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    const id = String(params.id);
+    const confirm = new URL(request.url).searchParams.get("confirm") === "true";
+
+    const versions = listVersions(auth.userId);
+    const index = versions.findIndex((version) => version.id === id);
+    if (index === -1) return errorResponse("NOT_FOUND", "No such recording.");
+
+    await delay(LATENCY_MS);
+    const version = versions[index];
+
+    // Already marked, and asked again without confirming: treat it as a retry
+    // of the removal rather than re-marking it. Without this a version whose
+    // confirm call never landed — a rejected request, a closed tab, a reload
+    // between the two calls — was stranded forever: unplayable, undeletable,
+    // and still counted in storage, with no handler able to clear the flag.
+    if (!confirm && version.deleting) {
+      return HttpResponse.json(
+        deletionResultSchema.parse({
+          id,
+          state: "DELETING",
+          releasedBytes: 0,
+          accountingRetained: true,
+        }),
+      );
+    }
+
+    if (!confirm) {
+      versions[index] = { ...version, deleting: true };
+      saveVersions(auth.userId, versions);
+      return HttpResponse.json(
+        deletionResultSchema.parse({
+          id,
+          state: "DELETING",
+          // Nothing released yet. Reporting the bytes here would let the UI
+          // claim space was freed before anything was deleted.
+          releasedBytes: 0,
+          accountingRetained: true,
+        }),
+      );
+    }
+
+    // Idempotent: deleting an already-removed version is a success, because a
+    // retry after a lost response must not be an error.
+    const remaining = versions.filter((entry) => entry.id !== id);
+    saveVersions(auth.userId, remaining);
+
+    // The document's summary has to follow, or the library keeps advertising a
+    // recording that no longer exists.
+    const documents = listDocuments(auth.userId);
+    const documentIndex = documents.findIndex(
+      (entry) => entry.id === version.documentId,
+    );
+    if (documentIndex !== -1) {
+      // Sorted, not assumed. The GET handler sorts explicitly because stored
+      // order is not trusted; taking `[0]` here trusted it anyway, so once a
+      // generation appends a version (M03) deleting the head would have set
+      // `latestVersion` to the OLDEST recording and the library row would
+      // advertise the wrong voice and duration.
+      const siblings = remaining
+        .filter((entry) => entry.documentId === version.documentId)
+        .sort(
+          (a, b) =>
+            b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+        );
+      const newest = siblings[0];
+      documents[documentIndex] = {
+        ...documents[documentIndex],
+        audioVersionCount: siblings.length,
+        latestVersion:
+          newest === undefined
+            ? null
+            : {
+                id: newest.id,
+                capability: newest.capability,
+                compatibility: newest.compatibility,
+                voiceId: newest.voiceId,
+                durationMs: newest.durationMs,
+              },
+        updatedAt: new Date().toISOString(),
+      };
+      saveDocuments(auth.userId, documents);
+    }
+
+    return HttpResponse.json(
+      deletionResultSchema.parse({
+        id,
+        state: "REMOVED",
+        releasedBytes: version.sizeBytes,
+        // §4: accounting survives the asset. The ledger records what was spent,
+        // and deleting the output does not unspend it.
+        accountingRetained: true,
+      }),
+    );
+  }),
+
+  /**
+   * Delete a document and everything under it.
+   *
+   * "Only after coordinated asset handling" (§4): the recordings go first, and
+   * their bytes are released as they are confirmed, before the document record
+   * is removed. Removing the document first would orphan the versions — they
+   * are keyed by `documentId` and nothing else would ever find them again.
+   */
+  http.delete("/api/v1/documents/:id", async ({ params }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    const id = String(params.id);
+    const documents = listDocuments(auth.userId);
+    if (!documents.some((entry) => entry.id === id)) {
+      return errorResponse("NOT_FOUND", "No such document.");
+    }
+
+    await delay(LATENCY_MS);
+
+    const versions = listVersions(auth.userId);
+    const doomed = versions.filter((version) => version.documentId === id);
+    const releasedBytes = doomed.reduce(
+      (total, version) => total + version.sizeBytes,
+      0,
+    );
+
+    saveVersions(
+      auth.userId,
+      versions.filter((version) => version.documentId !== id),
+    );
+    saveDocuments(
+      auth.userId,
+      documents.filter((entry) => entry.id !== id),
+    );
+    deleteText(auth.userId, id);
+    // Jobs are deliberately NOT deleted: they are the accounting record of what
+    // was spent, and §4 keeps that after the asset is gone.
+
+    return HttpResponse.json(
+      deletionResultSchema.parse({
+        id,
+        state: "REMOVED",
+        releasedBytes,
+        accountingRetained: true,
       }),
     );
   }),

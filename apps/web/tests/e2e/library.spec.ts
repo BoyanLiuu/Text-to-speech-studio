@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { SESSION_KEY } from "../../src/mocks/keys";
+import { SESSION_KEY, storeKey } from "../../src/mocks/keys";
 
 /**
  * The library states USER_FLOWS.md §8 requires: empty, search-no-results,
@@ -153,19 +153,21 @@ test("a genuinely empty library gets the create prompt, not the no-matches one",
   // by navigation: the one account with no documents is blocked by the access
   // gate, so the records are emptied directly.
   await signInAs(page, "reader");
-  await page.addInitScript(() => {
-    // Seeded sentinel plus an empty collection: the repository re-seeds only
-    // when it has never seeded, so this is an account that has deleted
-    // everything rather than a new one.
-    window.localStorage.setItem(
-      "readalong:v1:user_mock_reader:seeded",
-      JSON.stringify([true]),
-    );
-    window.localStorage.setItem(
-      "readalong:v1:user_mock_reader:documents",
-      JSON.stringify([]),
-    );
-  });
+  // Keys derived rather than spelled out — literals stopped matching the moment
+  // the record version was bumped, and the test then seeded nothing.
+  await page.addInitScript(
+    ([seededKey, documentsKey]) => {
+      // Seeded sentinel plus an empty collection: the repository re-seeds only
+      // when it has never seeded, so this is an account that has deleted
+      // everything rather than a new one.
+      window.localStorage.setItem(seededKey, JSON.stringify([true]));
+      window.localStorage.setItem(documentsKey, JSON.stringify([]));
+    },
+    [
+      storeKey("user_mock_reader", "seeded"),
+      storeKey("user_mock_reader", "documents"),
+    ] as const,
+  );
 
   await page.goto("/app/library", { waitUntil: "networkidle" });
   await settled(page);

@@ -110,29 +110,29 @@ export const apiGetNullable = async <T extends z.ZodType>(
 };
 
 /**
- * A mutation. Separate from `apiGet` rather than a shared helper with a method
- * parameter, because the two differ in more than the verb: this sends a body,
- * never caches, and its failures are the ones the UI has to explain in detail
- * rather than retry.
+ * The shared body of every mutating request.
+ *
+ * `apiPost`, `apiPatch` and `apiDelete` differ only in verb and whether they
+ * carry a payload; the parsing, the error envelope and the contract check are
+ * identical, and three copies of that would be three places for it to drift.
  */
-export const apiPost = async <T extends z.ZodType>(
+const sendJson = async <T extends z.ZodType>(
+  method: "POST" | "PATCH" | "DELETE",
   path: string,
   body: unknown,
   schema: T,
   init?: { signal?: AbortSignal; idempotencyKey?: string },
 ): Promise<z.infer<T>> => {
   const response = await fetch(path, {
-    method: "POST",
+    method,
     headers: {
       accept: "application/json",
-      "content-type": "application/json",
-      // Generation will require this (ARCHITECTURE.md §8); creating a document
-      // does not, so it is sent only when a caller supplies one.
+      ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(init?.idempotencyKey === undefined
         ? {}
         : { "idempotency-key": init.idempotencyKey }),
     },
-    body: JSON.stringify(body),
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     cache: "no-store",
     signal: init?.signal,
   });
@@ -150,3 +150,32 @@ export const apiPost = async <T extends z.ZodType>(
   if (!parsed.success) throw new ApiContractError(path, parsed.error);
   return parsed.data;
 };
+
+/**
+ * A mutation. Separate from `apiGet`, which caches differently and whose
+ * failures the UI retries rather than explains.
+ */
+export const apiPost = async <T extends z.ZodType>(
+  path: string,
+  body: unknown,
+  schema: T,
+  init?: { signal?: AbortSignal; idempotencyKey?: string },
+): Promise<z.infer<T>> => sendJson("POST", path, body, schema, init);
+
+/** A partial update. Same contract discipline as `apiPost`. */
+export const apiPatch = async <T extends z.ZodType>(
+  path: string,
+  body: unknown,
+  schema: T,
+): Promise<z.infer<T>> => sendJson("PATCH", path, body, schema);
+
+/**
+ * A deletion.
+ *
+ * Carries no body: everything these endpoints need is in the path and the query
+ * string, and a DELETE with a payload is a shape some proxies drop.
+ */
+export const apiDelete = async <T extends z.ZodType>(
+  path: string,
+  schema: T,
+): Promise<z.infer<T>> => sendJson("DELETE", path, undefined, schema);

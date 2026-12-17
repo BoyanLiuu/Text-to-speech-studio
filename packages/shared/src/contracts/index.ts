@@ -410,3 +410,89 @@ export const estimateResponseSchema = z.object({
   remainingGenerationsOfThisSize: z.number().int().nonnegative(),
 });
 export type EstimateResponse = z.infer<typeof estimateResponseSchema>;
+
+/* ------------------------------------------------------- document detail */
+
+/**
+ * One generated recording.
+ *
+ * `capability`, `compatibility` and local reading progress are **three separate
+ * facts** and are never collapsed into one status (FEATURE_ARCHITECTURE.md §7).
+ * A recording can be complete, no longer match the current text, and be
+ * half-listened-to, all at once — and merging them is how a reader concludes
+ * that editing the text changed the audio.
+ */
+export const audioVersionSchema = z.object({
+  id: z.string(),
+  documentId: z.string(),
+  /** The immutable text this was synthesized from. */
+  snapshotId: z.string(),
+  snapshotHash: z.string(),
+  /** What it can do, from which assets validated. */
+  capability: z.enum(VERSION_CAPABILITIES),
+  /** Whether its snapshot is still the document's current text. */
+  compatibility: z.enum(SNAPSHOT_COMPATIBILITIES),
+  voiceId: z.string(),
+  languageCode: z.string(),
+  durationMs: z.number().int().nonnegative().nullable(),
+  sizeBytes: z.number().int().nonnegative(),
+  /**
+   * Set while assets are being removed. The version stays listed and unusable
+   * until removal is confirmed — FEATURE_ARCHITECTURE.md §4 releases the quota
+   * only after the delete is verified, so a row that vanished optimistically
+   * would claim space had been freed that may not have been.
+   */
+  deleting: z.boolean(),
+  createdAt: z.iso.datetime(),
+});
+export type AudioVersion = z.infer<typeof audioVersionSchema>;
+
+export const documentDetailSchema = z.object({
+  document: documentSummarySchema,
+  /** The document's current, mutable text. */
+  currentText: z.string(),
+  currentTextHash: z.string(),
+  versions: z.array(audioVersionSchema),
+  /** Job records for this document, newest first. */
+  activity: z.array(jobSummarySchema),
+});
+export type DocumentDetail = z.infer<typeof documentDetailSchema>;
+
+/**
+ * Editing a document's metadata. Every field optional, because the three
+ * controls that use it — rename, favourite, tags — are independent and sending
+ * the others would make each one a read-modify-write that can clobber.
+ */
+export const updateDocumentRequestSchema = z
+  .object({
+    title: z.string().max(4096).optional(),
+    favorite: z.boolean().optional(),
+    tags: z.array(z.string().max(64)).max(32).optional(),
+  })
+  // `strict`, or Zod strips unknown keys and the handler's "unrecognised
+  // fields" rejection is unreachable — a client sending `codePointCount` got a
+  // 200 and a silently ignored field.
+  .strict()
+  // And at least one field, or an empty body succeeded while bumping
+  // `updatedAt`, which silently reorders the library.
+  .refine(
+    (value) => Object.values(value).some((field) => field !== undefined),
+    { message: "Provide at least one field to change." },
+  );
+export type UpdateDocumentRequest = z.infer<typeof updateDocumentRequestSchema>;
+
+/**
+ * The result of asking for something to be deleted.
+ *
+ * `released` is what the caller must not assume: the quota is freed only once
+ * removal is confirmed. A response saying the request was accepted is not a
+ * response saying the bytes are gone.
+ */
+export const deletionResultSchema = z.object({
+  id: z.string(),
+  state: z.enum(["DELETING", "REMOVED"]),
+  releasedBytes: z.number().int().nonnegative(),
+  /** Accounting is retained even when the asset is not. §4. */
+  accountingRetained: z.literal(true),
+});
+export type DeletionResult = z.infer<typeof deletionResultSchema>;

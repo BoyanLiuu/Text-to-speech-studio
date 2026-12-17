@@ -1,9 +1,11 @@
 import type {
+  AudioVersion,
   DocumentSummary,
   JobSummary,
   UsageSummary,
 } from "@readalong/shared/contracts";
 import { deriveUsage, seedDocuments, seedJobs } from "./fixtures";
+import { seedVersions } from "./versions";
 import { readCollection, writeCollection } from "./store";
 
 /**
@@ -18,6 +20,8 @@ import { readCollection, writeCollection } from "./store";
 
 const DOCUMENTS = "documents";
 const JOBS = "jobs";
+const VERSIONS = "versions";
+const TEXTS = "texts";
 
 /**
  * A sentinel recording that this owner has been seeded. Without it, an owner
@@ -35,8 +39,12 @@ const markSeeded = (userId: string): void => {
 
 const ensureSeeded = (userId: string): void => {
   if (hasSeeded(userId)) return;
-  writeCollection(userId, DOCUMENTS, seedDocuments(userId));
+  const documents = seedDocuments(userId);
+  writeCollection(userId, DOCUMENTS, documents);
   writeCollection(userId, JOBS, seedJobs(userId));
+  // Derived from the documents rather than listed separately, so
+  // `audioVersionCount` and the number of version records cannot disagree.
+  writeCollection(userId, VERSIONS, seedVersions(documents));
   markSeeded(userId);
 };
 
@@ -61,8 +69,68 @@ export const saveJobs = (userId: string, jobs: JobSummary[]): void => {
   writeCollection(userId, JOBS, jobs);
 };
 
+/**
+ * A document's body text, stored separately from its summary.
+ *
+ * `DocumentSummary` carries a character count and no prose — it is what a list
+ * row needs. The body lives here so that a document created in the editor can
+ * be read back on its own page; without it the detail handler fell through to
+ * fixture filler for text somebody had just written.
+ */
+export const readText = (userId: string, documentId: string): string | null => {
+  ensureSeeded(userId);
+  const entry = readCollection<{ id: string; text: string }>(
+    userId,
+    TEXTS,
+    [],
+  ).find((record) => record.id === documentId);
+  return entry?.text ?? null;
+};
+
+export const writeText = (
+  userId: string,
+  documentId: string,
+  text: string,
+): void => {
+  const texts = readCollection<{ id: string; text: string }>(userId, TEXTS, [])
+    .filter((record) => record.id !== documentId)
+    .concat({ id: documentId, text });
+  writeCollection(userId, TEXTS, texts);
+};
+
+export const deleteText = (userId: string, documentId: string): void => {
+  writeCollection(
+    userId,
+    TEXTS,
+    readCollection<{ id: string; text: string }>(userId, TEXTS, []).filter(
+      (record) => record.id !== documentId,
+    ),
+  );
+};
+
+export const listVersions = (userId: string): AudioVersion[] => {
+  ensureSeeded(userId);
+  return readCollection<AudioVersion>(userId, VERSIONS, []);
+};
+
+export const saveVersions = (
+  userId: string,
+  versions: AudioVersion[],
+): void => {
+  writeCollection(userId, VERSIONS, versions);
+};
+
 /** `YYYY-MM` for the current month, in UTC — accounting periods are not local. */
 export const currentPeriod = (): string => new Date().toISOString().slice(0, 7);
 
 export const readUsage = (userId: string): UsageSummary =>
-  deriveUsage(listDocuments(userId), listJobs(userId), currentPeriod());
+  deriveUsage(
+    listDocuments(userId),
+    listJobs(userId),
+    // Storage is summed from the version records, so deleting a recording
+    // actually moves the figure. It used to come from a static table keyed by
+    // document, which meant removing one of two recordings freed nothing on the
+    // usage page while the document page showed half the bytes gone.
+    listVersions(userId),
+    currentPeriod(),
+  );
