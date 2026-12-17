@@ -26,13 +26,6 @@ import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -40,6 +33,7 @@ import { useSession } from "@/hooks/use-session";
 import { ApiRequestError, apiPost } from "@/lib/api-client";
 import { formatTimestamp } from "@/lib/format";
 import { MeasurementsReadout } from "./measurements-readout";
+import { VoicePanel, readLastVoice } from "./voice-panel";
 import { ImportPanel, type ImportOutcome } from "./import/import-panel";
 import {
   describeWarning,
@@ -83,6 +77,19 @@ export const DocumentEditor = () => {
   const [dismissed, setDismissed] = useState(false);
   const [restored, setRestored] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+  const [language, setLanguage] = useState<string | undefined>(undefined);
+  /**
+   * The chosen voice, seeded from the last one used on this device (D004).
+   *
+   * A lazy initialiser rather than an effect: it is read once, it is not needed
+   * before the first paint, and an effect would re-render the whole editor to
+   * deliver a value that was available all along. The key is a device
+   * preference, so it survives a reset and does not follow the account.
+   */
+  const [voiceId, setVoiceId] = useState<string | null>(() => {
+    if (typeof window === "undefined") return null;
+    return readLastVoice();
+  });
   /** Warnings from the last Markdown conversion, shown until the next import. */
   const [importWarnings, setImportWarnings] = useState<ConversionWarning[]>([]);
   const [importRejection, setImportRejection] =
@@ -360,8 +367,19 @@ export const DocumentEditor = () => {
         </p>
       ) : null}
 
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="space-y-4">
+      {/*
+        `min-w-0` on the column, not only in the desktop template.
+        
+        A grid item's default `min-width: auto` refuses to shrink below its
+        content's minimum, and the textarea carries `field-sizing: content` — so
+        a 1 000-character word with no break opportunity (a pasted URL, a base64
+        blob) made the column, and with it the whole page, 8 800 px wide. The
+        `minmax(0,1fr)` in the `lg` template fixes it there; below that
+        breakpoint the grid has no template at all, which is exactly where a
+        phone lives.
+      */}
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-w-0 space-y-4">
           <div className="space-y-2">
             <Label htmlFor="document-title">Title</Label>
             <Input
@@ -585,23 +603,13 @@ export const DocumentEditor = () => {
           </div>
         </div>
 
-        <Card className="h-fit">
-          <CardHeader>
-            <CardTitle className="text-base">Voice and generation</CardTitle>
-            <CardDescription>
-              Choosing a voice, previewing it, and seeing what a generation
-              would cost against this month&rsquo;s allowance.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="text-muted-foreground space-y-2 text-sm">
-            <p>Arrives in slice 6 of this milestone; generation in slice 7.</p>
-            <p>
-              Kept as a panel beside the text rather than a later step, because
-              the cost estimate has to be visible while the text is still being
-              edited — it is the text&rsquo;s length that determines it.
-            </p>
-          </CardContent>
-        </Card>
+        <VoicePanel
+          text={text}
+          language={language}
+          voiceId={voiceId}
+          onVoiceChange={setVoiceId}
+          onLanguageChange={setLanguage}
+        />
       </div>
     </div>
   );

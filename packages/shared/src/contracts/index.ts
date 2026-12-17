@@ -347,3 +347,66 @@ export const documentLibrarySchema = paginatedSchema(
   unfilteredTotal: z.number().int().nonnegative(),
 });
 export type DocumentLibrary = z.infer<typeof documentLibrarySchema>;
+
+/* --------------------------------------------------------------- voices */
+
+export const voiceSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  languageCode: z.string(),
+  languageName: z.string(),
+  gender: z.enum(["female", "male"]),
+  alsoReads: z.array(z.string()).optional(),
+  /**
+   * Where a sample of this voice can be fetched, or `null` when there is none.
+   *
+   * Null for the whole catalog in phase 1. D004 asks for *static* previews —
+   * pre-recorded samples, not synthesis on demand — and no Polly samples exist
+   * yet, because Gate 1 forbids calling Polly. Standing in a locally generated
+   * voice would misrepresent the voice being chosen, which is the same class of
+   * error as attaching mismatched speech marks: the selection UX would be
+   * approved against differences that do not exist in the real provider.
+   *
+   * `USER_FLOWS.md` §8 lists "preview unavailable" as a required state, so this
+   * is that state rather than a gap.
+   */
+  previewUrl: z.string().nullable(),
+});
+export type VoiceDto = z.infer<typeof voiceSchema>;
+
+export const voiceCatalogSchema = z.object({
+  voices: z.array(voiceSchema),
+  languages: z.array(z.object({ code: z.string(), name: z.string() })),
+  /** True while the catalog is a fixture rather than provider output. */
+  needsProviderVerification: z.boolean(),
+});
+export type VoiceCatalog = z.infer<typeof voiceCatalogSchema>;
+
+/* ----------------------------------------------------- generation estimate */
+
+export const estimateRequestSchema = z.object({
+  /**
+   * Raw editor text. The server normalizes and counts it itself.
+   *
+   * Bounded as a payload ceiling, matching `createDocumentRequestSchema`. An
+   * untyped `z.string()` let a multi-megabyte body be fully NFC-composed and
+   * scanned before any limit was consulted — the exact work the raw-byte guard
+   * on the create endpoint exists to skip, reintroduced on a new endpoint.
+   */
+  text: z.string().max(2_000_000),
+  voiceId: z.string().max(64),
+});
+export type EstimateRequest = z.infer<typeof estimateRequestSchema>;
+
+export const estimateResponseSchema = z.object({
+  billedCharacters: z.number().int().nonnegative(),
+  reservedMicrodollars: z.number().int().nonnegative(),
+  path: z.enum(["synchronous", "asynchronous"]),
+  affordable: z.boolean(),
+  reason: z.enum(["QUOTA_EXCEEDED", "PROVIDER_LIMIT"]).nullable(),
+  shortfallMicrodollars: z.number().int().nonnegative(),
+  /** The allowance this was judged against, so the UI need not fetch it twice. */
+  availableMicrodollars: z.number().int().nonnegative(),
+  remainingGenerationsOfThisSize: z.number().int().nonnegative(),
+});
+export type EstimateResponse = z.infer<typeof estimateResponseSchema>;

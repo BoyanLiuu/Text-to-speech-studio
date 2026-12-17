@@ -10,6 +10,9 @@ import {
   createDocumentResponseSchema,
   documentLibrarySchema,
   documentQuerySchema,
+  estimateRequestSchema,
+  estimateResponseSchema,
+  voiceCatalogSchema,
 } from "@readalong/shared/contracts";
 import {
   isTerminalJobStatus,
@@ -19,10 +22,20 @@ import { queryDocuments } from "@readalong/shared/library";
 import { PAGINATION, TEXT } from "@readalong/shared/limits";
 import {
   countUtf8Bytes,
+  describeIssue,
   describeProblem,
   hashCanonicalText,
+  normalizeText,
   validateDraft,
 } from "@readalong/shared/text";
+import {
+  catalogLanguages,
+  findVoice,
+  judgeEstimate,
+  needsProviderVerification,
+  remainingGenerationsOfSize,
+  voicesFor,
+} from "@readalong/shared/voices";
 import { delay, http, HttpResponse } from "msw";
 import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
 import {
@@ -386,6 +399,120 @@ export const handlers = [
         },
       }),
       { status: 201 },
+    );
+  }),
+  /**
+   * The voice catalog. Public-ish data, but still behind `authorize()` — the
+   * real endpoint will be, and a mock that is laxer than the thing it stands in
+   * for teaches the UI a shape it cannot keep.
+   */
+  http.get("/api/v1/voices", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const language = new URL(request.url).searchParams.get("language");
+
+    return HttpResponse.json(
+      voiceCatalogSchema.parse({
+        voices: voicesFor(language ?? undefined).map((voice) => ({
+          ...voice,
+          // Null for the whole catalog in phase 1; see `voiceSchema`.
+          previewUrl: null,
+        })),
+        languages: catalogLanguages(),
+        needsProviderVerification,
+      }),
+    );
+  }),
+
+  /**
+   * What a generation would cost.
+   *
+   * The server recounts the text rather than trusting a supplied length, for
+   * the same reason it recomputes the hash: a client that counted different
+   * text than it sent would show a figure for a document nobody has. The
+   * allowance comes from the same derivation the usage page uses, so the two
+   * cannot disagree about what is left.
+   */
+  http.post("/api/v1/generations/estimate", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return errorResponse("VALIDATION_FAILED", "Body is not valid JSON.");
+    }
+
+    const parsed = estimateRequestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return errorResponse("VALIDATION_FAILED", "Expected text and a voice.");
+    }
+
+    if (findVoice(parsed.data.voiceId) === undefined) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        `No voice called ${parsed.data.voiceId}.`,
+      );
+    }
+
+    // Raw byte ceiling before normalizing, exactly as the create endpoint does.
+    // Without it a multi-megabyte body was fully composed and scanned before any
+    // limit was consulted — the work that guard exists to skip, reintroduced on
+    // a new endpoint.
+    if (countUtf8Bytes(parsed.data.text) > TEXT.maxRawFileBytes) {
+      return errorResponse(
+        "PAYLOAD_TOO_LARGE",
+        `This text is over the ${(TEXT.maxRawFileBytes / 1024 / 1024).toFixed(0)} MB limit.`,
+      );
+    }
+
+    // Counted from canonical text, not the raw string. Normalization composes
+    // and trims, so an estimate taken before it is wrong in the direction that
+    // matters for CJK.
+    const normalized = normalizeText(parsed.data.text);
+
+    // Text that cannot be normalized is refused, not priced at zero.
+    // Substituting zero reported "$0.0000, affordable" for 50 000 characters
+    // containing one control character — text the create endpoint then refuses
+    // outright. A free estimate for work that cannot happen is the most
+    // misleading answer available.
+    if (!normalized.ok) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        "This text contains characters that cannot be synthesized, so it cannot be priced.",
+        { issues: normalized.issues.map(describeIssue) },
+      );
+    }
+
+    const codePointCount = normalized.codePointCount;
+
+    await delay(LATENCY_MS);
+
+    const usage = readUsage(auth.userId);
+    const available = usage.synthesis.availableMicrodollars;
+    const verdict = judgeEstimate(codePointCount, available);
+
+    return HttpResponse.json(
+      estimateResponseSchema.parse({
+        billedCharacters: verdict.estimate.billedCharacters,
+        reservedMicrodollars: verdict.estimate.reservedMicrodollars,
+        path: verdict.estimate.path,
+        affordable: verdict.affordable,
+        reason: verdict.affordable ? null : verdict.reason,
+        shortfallMicrodollars: verdict.affordable
+          ? 0
+          : verdict.shortfallMicrodollars,
+        availableMicrodollars: available,
+        // No guard needed: `remainingGenerationsOfSize` returns 0 for an empty
+        // document rather than Infinity.
+        remainingGenerationsOfThisSize: remainingGenerationsOfSize(
+          codePointCount,
+          available,
+        ),
+      }),
     );
   }),
 ];

@@ -140,6 +140,30 @@ test("invalid characters are refused and located", async ({ page }) => {
   ).toBeVisible();
 });
 
+test("a long unbroken paste does not widen the page", async ({ page }) => {
+  // Found while testing the voice panel: a 1 000-character word with no break
+  // opportunity — a pasted URL, a base64 blob — made the editor column 8 842 px
+  // wide and scrolled the whole document sideways, putting every control in the
+  // right-hand panel thousands of pixels off-screen.
+  //
+  // The cause was a grid item's default `min-width: auto` refusing to shrink
+  // below its content, combined with the textarea's `field-sizing: content`.
+  // The `lg` template's `minmax(0,1fr)` handled it on a desktop; below that
+  // breakpoint the grid had no template, which is exactly where a phone lives.
+  await openEditor(page);
+  await page.getByLabel("Text").fill("a".repeat(1000));
+
+  const overflow = await page.evaluate(() => ({
+    scrollWidth: document.documentElement.scrollWidth,
+    clientWidth: document.documentElement.clientWidth,
+  }));
+
+  expect(
+    overflow.scrollWidth,
+    `the document scrolls ${overflow.scrollWidth - overflow.clientWidth}px sideways`,
+  ).toBeLessThanOrEqual(overflow.clientWidth);
+});
+
 test("a valid document saves and opens its page", async ({ page }) => {
   await openEditor(page);
 
