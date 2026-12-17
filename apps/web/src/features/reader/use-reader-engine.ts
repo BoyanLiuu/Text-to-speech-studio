@@ -2,6 +2,7 @@
 
 import {
   findActiveIndex,
+  followDelta,
   type CompiledMarks,
   type Paragraph,
 } from "@readalong/shared/reader";
@@ -66,6 +67,7 @@ export type ReaderEngineOptions = {
   readonly paragraphs: readonly Paragraph[];
   readonly showWord: boolean;
   readonly showSentence: boolean;
+  readonly autoFollow: boolean;
 };
 
 export type ReaderEngine = {
@@ -90,6 +92,14 @@ export type ReaderEngine = {
   readonly stepSentence: (delta: -1 | 1) => void;
   /** A message when the media element failed, or null. */
   readonly mediaError: string | null;
+  /**
+   * True while auto-follow is on but held back because the reader scrolled or
+   * selected text. Surfaced rather than silent: §5 suspends on manual scroll and
+   * resumes on an explicit jump, and a control that has quietly stopped working
+   * is worse than one that says why.
+   */
+  readonly followSuspended: boolean;
+  readonly resumeFollow: () => void;
 };
 
 export const useReaderEngine = ({
@@ -97,6 +107,7 @@ export const useReaderEngine = ({
   paragraphs,
   showWord,
   showSentence,
+  autoFollow,
 }: ReaderEngineOptions): ReaderEngine => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   // Mirrored into state so the listener effect re-runs when the element
@@ -115,6 +126,23 @@ export const useReaderEngine = ({
    * miss: §5's degradation story simply had no branch for "no audio".
    */
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const [followSuspended, setFollowSuspended] = useState(false);
+  // Mirrored into a ref so `sync` can read it without being rebuilt when it
+  // changes — rebuilding `sync` mid-playback is what used to kill the loop.
+  const followSuspendedRef = useRef(false);
+  /** The sentence auto-follow last scrolled for. See `previousSentence`. */
+  const followedSentenceRef = useRef(-2);
+  /**
+   * When this code's own scrolling stops counting as its own.
+   *
+   * A timestamp rather than a boolean: smooth scrolling emits `scroll` events
+   * for several hundred milliseconds after the call, and a boolean cleared on
+   * the first of them would read the second as the reader taking over.
+   */
+  const selfScrollRef = useRef({ until: 0 });
+  // The listeners are stable by design, so the preference reaches them through a
+  // ref rather than through their dependency list.
+  const autoFollowRef = useRef(autoFollow);
   const elementsRef = useRef<(HTMLElement | null)[]>([]);
   const frameRef = useRef<number | null>(null);
 
@@ -175,6 +203,10 @@ export const useReaderEngine = ({
       if (audio === null) return;
 
       const currentTimeMs = Math.max(0, Math.round(audio.currentTime * 1000));
+      // Tracked separately from `paintedRef`, which a forced repaint resets to
+      // a sentinel. Reading the sentence from there made ticking a highlight
+      // checkbox mid-playback look like a sentence change, and the page jumped.
+      const previousSentence = followedSentenceRef.current;
       const wordIndex =
         marks === null ? -1 : findActiveIndex(marks.word, currentTimeMs);
       const sentenceIndex =
@@ -208,6 +240,47 @@ export const useReaderEngine = ({
         });
       }
 
+      // Keep up, if the reader has not taken over. Only on a *change* of
+      // sentence, only while playing, and only when the sentence has left the
+      // comfortable band — see `followDelta`. Scrolling while paused is ruled
+      // out by §5: a paused reader is reading, and moving the page under them is
+      // the opposite of following.
+      if (
+        autoFollow &&
+        !followSuspendedRef.current &&
+        sentenceIndex !== previousSentence &&
+        sentenceIndex >= 0 &&
+        marks !== null &&
+        !audio.paused &&
+        !audio.ended
+      ) {
+        const range = resolveRange(
+          paragraphs,
+          elementsRef.current,
+          marks.sentence.startIndex[sentenceIndex],
+          marks.sentence.endIndex[sentenceIndex],
+        );
+        followedSentenceRef.current = sentenceIndex;
+        if (range !== null) {
+          const delta = followDelta({
+            sentenceTop: range.getBoundingClientRect().top,
+            viewportHeight: window.innerHeight,
+            // Measured rather than assumed: the player's height depends on how
+            // its controls wrap, which depends on the viewport.
+            bottomInset:
+              document
+                .querySelector("[data-reader-player]")
+                ?.getBoundingClientRect().height ?? 0,
+          });
+          if (delta !== 0) {
+            // Claimed before the call, so the `scroll` events it causes are not
+            // mistaken for the reader scrolling.
+            selfScrollRef.current = { until: performance.now() + 2_000 };
+            window.scrollBy({ top: delta, behavior: "smooth" });
+          }
+        }
+      }
+
       publish(
         {
           wordIndex,
@@ -222,7 +295,7 @@ export const useReaderEngine = ({
         force,
       );
     },
-    [marks, paragraphs, publish, showSentence, showWord],
+    [autoFollow, marks, paragraphs, publish, showSentence, showWord],
   );
 
   /**
@@ -270,6 +343,69 @@ export const useReaderEngine = ({
     frameRef.current = null;
   }, []);
 
+  /**
+   * Whether the scroll now in progress is this code's own.
+   *
+   * A time window, and deliberately only that. The obvious refinement — end the
+   * claim once `scrollY` reaches the position that was asked for — was tried and
+   * reverted: a smooth scroll emits further `scroll` events *after* arriving, so
+   * clearing the claim on arrival hands the animation's own settle events to the
+   * reader-scroll path and suspends follow on a scroll nobody made. There is no
+   * reliable signal for "this animation is finished" (`scrollend` is not
+   * universal), so the window is the honest mechanism.
+   *
+   * Two seconds is longer than any scroll this code asks for — the deltas are a
+   * fraction of a viewport. The cost is that a reader who scrolls within two
+   * seconds of an auto-scroll is ignored once; they scroll again and it takes.
+   */
+  const isSelfScroll = useCallback(
+    (): boolean => performance.now() < selfScrollRef.current.until,
+    [],
+  );
+
+  const suspendFollow = useCallback(() => {
+    // Nothing to suspend while the feature is off. Suspending anyway left a
+    // scroll made with "scroll to keep up" unticked waiting to surface the
+    // moment it was ticked again — a notice about something the reader did when
+    // the feature was not running.
+    if (!autoFollowRef.current) return;
+    followSuspendedRef.current = true;
+    setFollowSuspended(true);
+  }, []);
+
+  /**
+   * Hand control back.
+   *
+   * Called on an explicit jump — a seek, a sentence step, a click into the text
+   * — because §5 says a jump "explicitly resumes". The reasoning is that those
+   * are the moments a reader says where they want to be, which is the same thing
+   * auto-follow is for; a scroll is the opposite statement.
+   */
+  const resumeFollow = useCallback(() => {
+    followSuspendedRef.current = false;
+    setFollowSuspended(false);
+    // Forget which sentence was last scrolled for, so the next sync catches up
+    // immediately. Without this, resuming inside the sentence that was active
+    // when the reader scrolled away left the page where they had scrolled it
+    // until the next sentence boundary — "Follow again" clearing the banner and
+    // doing nothing visible.
+    //
+    // No test isolates this line: arranging for the resume to land inside the
+    // sentence that was last followed means winning a race against the audio,
+    // and the catch-up test passes either way because playback has moved on by
+    // the time it clicks. Kept because the failure it prevents is a control that
+    // looks broken, and the line costs nothing.
+    followedSentenceRef.current = -2;
+  }, []);
+
+  // Keeps the stable listeners in step with the preference. Clearing a
+  // suspension when the preference is switched back on is deliberately *not*
+  // done here — that is a thing the reader did, so it belongs in the handler
+  // that received the click rather than in a reaction to the value changing.
+  useEffect(() => {
+    autoFollowRef.current = autoFollow;
+  }, [autoFollow]);
+
   const attachAudio = useCallback((element: HTMLAudioElement | null) => {
     audioRef.current = element;
     setAudioElement(element);
@@ -305,6 +441,39 @@ export const useReaderEngine = ({
       );
     };
     const onLoadStart = () => setMediaError(null);
+    /**
+     * A scroll this code did not cause means the reader took over.
+     *
+     * The window listener is passive because §5's "passive event listeners for
+     * scroll" applies here as much as anywhere, and nothing in it calls
+     * `preventDefault`.
+     */
+    const onScroll = () => {
+      // Claimed scroll, or a scroll that has reached where this code asked for:
+      // smooth scrolling emits events for several hundred milliseconds, and a
+      // reader scrolling during that window is rare enough to accept against
+      // the alternative of suspending on our own movement.
+      if (isSelfScroll()) return;
+      // Nothing is following yet. A reader who scrolls through a document before
+      // pressing Play was being told "the page has stopped following the audio"
+      // about audio that had never started, and follow then stayed off for the
+      // rest of the session.
+      if (audio.paused || audio.ended) return;
+      if (!followSuspendedRef.current) suspendFollow();
+    };
+    /**
+     * So does selecting text.
+     *
+     * A reader who has selected a phrase is copying or re-reading it, and having
+     * the page scroll out from under a live selection is how a selection gets
+     * lost. §5 lists selection alongside manual scroll for exactly this.
+     */
+    const onSelectionChange = () => {
+      const selection = document.getSelection();
+      if (selection === null || selection.isCollapsed) return;
+      if (audio.paused || audio.ended) return;
+      if (!followSuspendedRef.current) suspendFollow();
+    };
     const onVisibility = () => {
       if (document.hidden) stopLoop();
       else {
@@ -325,6 +494,8 @@ export const useReaderEngine = ({
     audio.addEventListener("loadedmetadata", onSeeked);
     audio.addEventListener("durationchange", onSeeked);
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    document.addEventListener("selectionchange", onSelectionChange);
 
     return () => {
       audio.removeEventListener("play", onPlay);
@@ -339,9 +510,11 @@ export const useReaderEngine = ({
       audio.removeEventListener("loadedmetadata", onSeeked);
       audio.removeEventListener("durationchange", onSeeked);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("scroll", onScroll);
+      document.removeEventListener("selectionchange", onSelectionChange);
       stopLoop();
     };
-  }, [audioElement, startLoop, stopLoop]);
+  }, [audioElement, isSelfScroll, startLoop, stopLoop, suspendFollow]);
 
   /**
    * Repaint when the marks, the layout or the toggles change.
@@ -366,11 +539,14 @@ export const useReaderEngine = ({
     (timeMs: number) => {
       const audio = audioRef.current;
       if (audio === null) return;
+      // §5: "jump explicitly resumes". Every seek goes through here, including
+      // the sentence steps and click-to-seek.
+      resumeFollow();
       const limit = Number.isFinite(audio.duration) ? audio.duration : Infinity;
       audio.currentTime = Math.min(Math.max(0, timeMs / 1000), limit);
       sync(true);
     },
-    [sync],
+    [resumeFollow, sync],
   );
 
   const seekToMarkIndex = useCallback(
@@ -458,5 +634,7 @@ export const useReaderEngine = ({
     nudge,
     stepSentence,
     mediaError,
+    followSuspended,
+    resumeFollow,
   };
 };

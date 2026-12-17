@@ -25,7 +25,7 @@ import type { ReaderState } from "./use-reader-engine";
 const RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 
 /** `m:ss`, from milliseconds. Hours are not in scope for a single recording. */
-const formatClock = (ms: number): string => {
+export const formatClock = (ms: number): string => {
   const total = Math.max(0, Math.round(ms / 1000));
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
@@ -52,6 +52,9 @@ export const ReaderPlayer = ({
   sentenceCount,
 }: ReaderPlayerProps) => (
   <div
+    // Read by the engine to work out how much of the viewport is readable; see
+    // `followDelta`'s `bottomInset`.
+    data-reader-player
     className="bg-background/95 fixed inset-x-0 bottom-0 border-t backdrop-blur"
     // The safe-area inset the reader layout exists to honour: without it the
     // controls sit under the home indicator on a phone and cannot be pressed.

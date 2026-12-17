@@ -14,16 +14,30 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { FlaskConical, Info } from "lucide-react";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  parseBoolean,
+  parseOneOf,
+  serializeBoolean,
+  serializeOneOf,
+  usePreference,
+} from "@/hooks/use-preference";
 import { apiGet } from "@/lib/api-client";
+import { MOCK_IDENTITIES } from "@/mocks/identities";
+import { activeIdentityKey } from "@/mocks/session";
+import {
+  readProgress,
+  resumePosition,
+  writeProgress,
+} from "./reading-progress";
 import { supportsHighlights } from "./highlight-painter";
 import { ReaderDocument } from "./reader-document";
-import { ReaderPlayer } from "./reader-player";
+import { ReaderPlayer, formatClock } from "./reader-player";
 import { useReaderEngine } from "./use-reader-engine";
 
 /**
@@ -34,6 +48,43 @@ import { useReaderEngine } from "./use-reader-engine";
  * it actually says, and showing today's text beside yesterday's audio is how a
  * reader concludes the synchronization is broken when it is exactly right.
  */
+
+/**
+ * Parsers, built once at module scope.
+ *
+ * Not inline. `usePreference` memoizes `getSnapshot` on the parser's identity,
+ * so a freshly built `parseBoolean(true)` on every render makes
+ * `useSyncExternalStore` tear down and re-subscribe — six listeners, several
+ * times a second, for the whole of playback.
+ */
+const WORD_HIGHLIGHT_PARSER = parseBoolean(true);
+const SENTENCE_HIGHLIGHT_PARSER = parseBoolean(true);
+const AUTO_FOLLOW_PARSER = parseBoolean(true);
+const SERIF_PARSER = parseBoolean(false);
+
+/** §5: font 14–28, 18 the default. */
+const FONT_SIZES = [14, 16, 18, 20, 24, 28] as const;
+const FONT_SIZE_PARSER = parseOneOf<number>(FONT_SIZES, 18);
+
+/** §5's three measures, in pixels of line length. */
+const MEASURES = [560, 720, 960] as const;
+const MEASURE_PARSER = parseOneOf<number>(MEASURES, 720);
+
+/**
+ * How often a position is written while playing.
+ *
+ * §5 says "periodically", without a figure. Ten seconds is a position worth at
+ * most ten seconds of replay, against one write — the stored value is tiny and
+ * the alternative, writing per tick, is sixty writes a second into a synchronous
+ * API that blocks the main thread.
+ */
+const SAVE_INTERVAL_MS = 10_000;
+
+/** The signed-in owner's id, or null. */
+const currentUserId = (): string | null => {
+  const key = activeIdentityKey();
+  return key === null ? null : MOCK_IDENTITIES[key].userId;
+};
 
 const UNAVAILABLE_COPY: Record<
   ReaderUnavailableReason,
@@ -54,10 +105,74 @@ const UNAVAILABLE_COPY: Record<
 };
 
 export const ReaderView = ({ versionId }: { versionId: string }) => {
-  const [showWord, setShowWord] = useState(true);
-  const [showSentence, setShowSentence] = useState(true);
-  const [fontScale, setFontScale] = useState(18);
-  const [serif, setSerif] = useState(false);
+  /**
+   * Reading preferences, persisted per device.
+   *
+   * Device-scoped rather than account-scoped, and unversioned, like the library
+   * view mode: how large the text is describes the screen and the eyes in front
+   * of it, not the person logged in. §5 lists font 14–28 with 18 the default,
+   * a serif choice, three measures, and separate word and sentence toggles.
+   */
+  const userId = currentUserId();
+  /**
+   * The saved position **as it was when this screen opened**.
+   *
+   * Deliberately not a live subscription. It was one, and this component's own
+   * ten-second save then fed back into it: eleven seconds into a first listen
+   * the reader was told "picked up where you left off — resumed at 0:10", with a
+   * button offering to send them back to the start of something they had never
+   * left. A notice about a *previous* visit has to be computed from a value that
+   * a previous visit wrote.
+   *
+   * `useState` with a lazy initializer rather than an effect, so there is no
+   * `setState` inside `useEffect`, and SSR-guarded because there is no storage
+   * on the server. The notice itself is gated on a known duration — see
+   * `resumeAt` — which is never true during hydration, so the server's "no
+   * notice" and the first client render agree.
+   */
+  const [savedProgress] = useState(() =>
+    typeof window === "undefined" || userId === null
+      ? null
+      : readProgress(userId, versionId),
+  );
+  /**
+   * Dismissed by "start from the beginning", which is a click rather than a
+   * render, so this is the one piece of resume state React owns.
+   */
+  const [resumeDismissed, setResumeDismissed] = useState(false);
+  /** The latest position, for the periodic save. See the effect below. */
+  const positionRef = useRef({ positionMs: 0, durationMs: 0 });
+
+  const [showWord, setShowWord] = usePreference(
+    "reader-word-highlight",
+    WORD_HIGHLIGHT_PARSER,
+    serializeBoolean,
+  );
+  const [showSentence, setShowSentence] = usePreference(
+    "reader-sentence-highlight",
+    SENTENCE_HIGHLIGHT_PARSER,
+    serializeBoolean,
+  );
+  const [autoFollow, setAutoFollow] = usePreference(
+    "reader-auto-follow",
+    AUTO_FOLLOW_PARSER,
+    serializeBoolean,
+  );
+  const [fontScale, setFontScale] = usePreference(
+    "reader-font-size",
+    FONT_SIZE_PARSER,
+    serializeOneOf,
+  );
+  const [measure, setMeasure] = usePreference(
+    "reader-measure",
+    MEASURE_PARSER,
+    serializeOneOf,
+  );
+  const [serif, setSerif] = usePreference(
+    "reader-serif",
+    SERIF_PARSER,
+    serializeBoolean,
+  );
 
   const bundle = useQuery<ReaderBundle>({
     queryKey: ["reader", versionId],
@@ -117,7 +232,99 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
     setRate,
     nudge,
     stepSentence,
-  } = useReaderEngine({ marks, paragraphs, showWord, showSentence });
+    mediaError,
+    followSuspended,
+    resumeFollow,
+  } = useReaderEngine({
+    marks,
+    paragraphs,
+    showWord,
+    showSentence,
+    autoFollow,
+  });
+
+  /**
+   * Stable, so `ReaderDocument`'s `memo` actually holds.
+   *
+   * It was an inline arrow, freshly allocated on every render — and this
+   * component re-renders on every engine publish, which is every word plus every
+   * 250 ms. The memo never held, so the whole paragraph list reconciled and
+   * every paragraph `ref` re-attached several times a second: exactly the
+   * playback-driven document render the Highlight API was chosen to avoid.
+   */
+  const handleSeekToOffset = useCallback(
+    (utf16Index: number) => {
+      if (marks === null) return;
+      const index = findIndexAtOffset(marks.word, utf16Index);
+      if (index >= 0) seekToMarkIndex(index);
+    },
+    [marks, seekToMarkIndex],
+  );
+
+  /**
+   * Seek to the saved position, once.
+   *
+   * Gated on the duration being known, because a position is only meaningful
+   * against the recording it came from — `resumePosition` refuses one whose
+   * stored duration disagrees, which is how a replaced asset stops stranding a
+   * reader at a point that no longer exists.
+   *
+   * The ref makes it once per mount. Without it every publish would re-seek to
+   * the saved position and the recording would never get past it.
+   */
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current || userId === null || state.durationMs === 0)
+      return;
+    restoredRef.current = true;
+    const position = resumePosition(savedProgress, state.durationMs);
+    if (position !== null) seekTo(position);
+  }, [savedProgress, seekTo, state.durationMs, userId]);
+
+  /**
+   * Save periodically and on the events that matter.
+   *
+   * §5 says "saved periodically and on meaningful events". Periodic alone loses
+   * up to the interval when a tab closes; event-only misses the reader who
+   * simply stops. `pagehide` rather than `unload`, which does not fire on mobile
+   * Safari — the platform this most needs to work on.
+   *
+   * The position is read from a ref written by the effect below, so this
+   * interval is not torn down and rebuilt on every publish.
+   */
+  useEffect(() => {
+    positionRef.current = {
+      positionMs: state.currentTimeMs,
+      durationMs: state.durationMs,
+    };
+  }, [state.currentTimeMs, state.durationMs]);
+
+  useEffect(() => {
+    if (userId === null) return;
+    const save = () => {
+      if (positionRef.current.durationMs === 0) return;
+      writeProgress(userId, versionId, {
+        ...positionRef.current,
+        updatedAt: new Date().toISOString(),
+      });
+    };
+
+    const interval = window.setInterval(save, SAVE_INTERVAL_MS);
+    window.addEventListener("pagehide", save);
+    document.addEventListener("visibilitychange", save);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("pagehide", save);
+      document.removeEventListener("visibilitychange", save);
+      // On the way out. Today every exit from the reader is a document
+      // navigation, so `pagehide` has already fired and this is a second,
+      // identical write — but a client-side navigation that stayed inside one
+      // layout would fire no `pagehide` at all, and losing a reading position
+      // on one is not worth the line saved. No test covers this path, because
+      // no route reaches it.
+      save();
+    };
+  }, [userId, versionId]);
 
   if (bundle.isPending) {
     return (
@@ -145,9 +352,22 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
 
   const data = bundle.data;
   const unavailable = data.unavailable;
+  // Derived, not stored: the notice is a function of what was saved, how long
+  // the recording is, and whether the reader dismissed it.
+  // Gated on a known duration, which `resumePosition` deliberately is not: it
+  // accepts any position when the duration is 0 so a slow connection does not
+  // lose the resume. That makes it the wrong thing to render from. A version
+  // with no audio never reports a duration at all, so the notice used to sit
+  // next to "this recording was simulated" offering to restart something that
+  // cannot play — and "start from the beginning" was a no-op, because there is
+  // no media element to seek.
+  const resumeAt =
+    state.durationMs === 0
+      ? null
+      : resumePosition(savedProgress, state.durationMs);
 
   return (
-    <div className="mx-auto max-w-3xl pb-40">
+    <div className="mx-auto px-1 pb-40" style={{ maxWidth: `${measure}px` }}>
       <header className="mb-6 space-y-2">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-xl font-semibold tracking-tight">
@@ -216,16 +436,60 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
         </Alert>
       ) : null}
 
+      {resumeAt === null || resumeDismissed ? null : (
+        <Alert className="mb-6">
+          <Info aria-hidden />
+          <AlertTitle>Picked up where you left off</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              Resumed at {formatClock(resumeAt)}. This is kept on this device
+              only — §5 has no cross-device sync, because syncing a playback
+              position needs a conflict story for two devices playing at once.
+            </span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                seekTo(0);
+                setResumeDismissed(true);
+              }}
+            >
+              Start from the beginning
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {followSuspended && autoFollow ? (
+        <Alert className="mb-6">
+          <Info aria-hidden />
+          <AlertTitle>Scrolling is yours for now</AlertTitle>
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              You scrolled or selected something, so the page has stopped
+              following the audio. Seeking anywhere hands it back.
+            </span>
+            <Button size="sm" variant="outline" onClick={resumeFollow}>
+              Follow again
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {mediaError === null ? null : (
+        <Alert variant="destructive" className="mb-6">
+          <Info aria-hidden />
+          <AlertTitle>The audio could not be played</AlertTitle>
+          <AlertDescription>{mediaError}</AlertDescription>
+        </Alert>
+      )}
+
       <MarkHealth marks={marks} failed={marksText.isError} />
 
       <ReaderDocument
         paragraphs={paragraphs}
         registerParagraph={registerParagraph}
-        onSeekToOffset={(utf16Index) => {
-          if (marks === null) return;
-          const index = findIndexAtOffset(marks.word, utf16Index);
-          if (index >= 0) seekToMarkIndex(index);
-        }}
+        onSeekToOffset={handleSeekToOffset}
         fontScale={fontScale}
         serif={serif}
       />
@@ -233,11 +497,22 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
       <ReaderSettings
         showWord={showWord}
         showSentence={showSentence}
+        autoFollow={autoFollow}
         fontScale={fontScale}
+        measure={measure}
         serif={serif}
         onShowWord={setShowWord}
         onShowSentence={setShowSentence}
+        onAutoFollow={(next) => {
+          setAutoFollow(next);
+          // Ticking it back on is the reader asking for following to work,
+          // which is the same statement a jump makes. Without this, a
+          // suspension from before it was switched off came back with it and
+          // the feature returned already broken.
+          if (next) resumeFollow();
+        }}
         onFontScale={setFontScale}
+        onMeasure={setMeasure}
         onSerif={setSerif}
         highlightsSupported={supportsHighlights()}
       />
@@ -324,26 +599,32 @@ const MarkHealth = ({
   );
 };
 
-const WIDTHS = [14, 18, 22, 28] as const;
-
 const ReaderSettings = ({
   showWord,
   showSentence,
+  autoFollow,
   fontScale,
+  measure,
   serif,
   onShowWord,
   onShowSentence,
+  onAutoFollow,
   onFontScale,
+  onMeasure,
   onSerif,
   highlightsSupported,
 }: {
   showWord: boolean;
   showSentence: boolean;
+  autoFollow: boolean;
   fontScale: number;
+  measure: number;
   serif: boolean;
   onShowWord: (next: boolean) => void;
   onShowSentence: (next: boolean) => void;
+  onAutoFollow: (next: boolean) => void;
   onFontScale: (next: number) => void;
+  onMeasure: (next: number) => void;
   onSerif: (next: boolean) => void;
   highlightsSupported: boolean;
 }) => (
@@ -377,6 +658,14 @@ const ReaderSettings = ({
       <label className="flex items-center gap-2 text-sm">
         <input
           type="checkbox"
+          checked={autoFollow}
+          onChange={(event) => onAutoFollow(event.target.checked)}
+        />
+        Scroll to keep up
+      </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
           checked={serif}
           onChange={(event) => onSerif(event.target.checked)}
         />
@@ -384,22 +673,42 @@ const ReaderSettings = ({
       </label>
     </div>
 
-    <div className="flex items-center gap-2">
-      <Label htmlFor="reader-size" className="text-xs">
-        Text size
-      </Label>
-      <select
-        id="reader-size"
-        value={fontScale}
-        onChange={(event) => onFontScale(Number(event.target.value))}
-        className="border-input bg-background h-8 rounded-md border px-2 text-xs"
-      >
-        {WIDTHS.map((size) => (
-          <option key={size} value={size}>
-            {size}px
-          </option>
-        ))}
-      </select>
+    <div className="flex flex-wrap items-center gap-4">
+      <div className="flex items-center gap-2">
+        <Label htmlFor="reader-size" className="text-xs">
+          Text size
+        </Label>
+        <select
+          id="reader-size"
+          value={fontScale}
+          onChange={(event) => onFontScale(Number(event.target.value))}
+          className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+        >
+          {FONT_SIZES.map((size) => (
+            <option key={size} value={size}>
+              {size}px
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="flex items-center gap-2">
+        <Label htmlFor="reader-measure" className="text-xs">
+          Line length
+        </Label>
+        <select
+          id="reader-measure"
+          value={measure}
+          onChange={(event) => onMeasure(Number(event.target.value))}
+          className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+        >
+          {MEASURES.map((width) => (
+            <option key={width} value={width}>
+              {width === 560 ? "Narrow" : width === 720 ? "Normal" : "Wide"}
+            </option>
+          ))}
+        </select>
+      </div>
     </div>
   </section>
 );

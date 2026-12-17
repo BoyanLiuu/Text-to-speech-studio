@@ -1,6 +1,7 @@
 import {
   KEY_PREFIX,
   PREFERENCE_PREFIX,
+  PROGRESS_PREFIX,
   SESSION_KEY,
   STORE_VERSION,
   storeKey,
@@ -53,7 +54,11 @@ export { STORE_VERSION, storeKey };
 const isOwnedKey = (key: string): boolean =>
   key.startsWith(`${KEY_PREFIX}:`) &&
   key !== SESSION_KEY &&
-  !key.startsWith(PREFERENCE_PREFIX);
+  !key.startsWith(PREFERENCE_PREFIX) &&
+  // Reading positions are exempt for the same reason preferences are: the sweep
+  // deletes every `readalong:` key not carrying the current record version, and
+  // a version bump must not throw away where someone had got to in a recording.
+  !key.startsWith(PROGRESS_PREFIX);
 
 /** Matches a record key belonging to a version other than the current one. */
 const isStaleKey = (key: string): boolean =>
@@ -263,14 +268,64 @@ export const resetStore = (userId?: string): number => {
       : `${KEY_PREFIX}:${STORE_VERSION}:${userId}:`;
   const doomed = ownedKeys().filter((key) => key.startsWith(prefix));
   doomed.forEach(removeRaw);
-  return doomed.length;
+  return doomed.length + resetProgressKeys(userId);
+};
+
+/**
+ * Reading positions, which `ownedKeys` deliberately excludes.
+ *
+ * The exclusion exists so the stale-version sweep does not eat them, and it
+ * quietly exempted them from the reset as well — "Reset all local data" left
+ * every reading position behind. Two different questions were being answered by
+ * one predicate, which is the same mistake as `isTerminalJobStatus` doing double
+ * duty on the jobs screen.
+ *
+ * Handled here rather than at the call site so a future reset cannot forget it.
+ */
+const progressKeys = (userId?: string): string[] => {
+  const prefix =
+    userId === undefined ? PROGRESS_PREFIX : `${PROGRESS_PREFIX}${userId}:`;
+  const keys = new Set<string>();
+  try {
+    const store = localStore();
+    if (store.state === "ok") {
+      for (let index = 0; index < store.store.length; index += 1) {
+        const key = store.store.key(index);
+        if (key !== null && key.startsWith(prefix)) keys.add(key);
+      }
+    }
+  } catch {
+    /* storage went away mid-scan; whatever was collected still counts */
+  }
+  memory.forEach((_value, key) => {
+    if (key.startsWith(prefix)) keys.add(key);
+  });
+  return [...keys];
+};
+
+const resetProgressKeys = (userId?: string): number => {
+  const keys = progressKeys(userId);
+  keys.forEach(removeRaw);
+  return keys.length;
 };
 
 /** Used by the settings screen to say whether a reset would do anything. */
+/**
+ * How many keys a reset would remove.
+ *
+ * Must count exactly what `resetStore` deletes, including the reading positions
+ * `ownedKeys` excludes — otherwise the settings screen tells a reader whose only
+ * local data is where they got to that there is nothing to reset, and then the
+ * reset removes it. The exclusion exists for the stale-version sweep and for
+ * nothing else; every other caller has to add them back.
+ */
 export const countStoredKeys = (userId?: string): number => {
   const prefix =
     userId === undefined
       ? `${KEY_PREFIX}:`
       : `${KEY_PREFIX}:${STORE_VERSION}:${userId}:`;
-  return ownedKeys().filter((key) => key.startsWith(prefix)).length;
+  return (
+    ownedKeys().filter((key) => key.startsWith(prefix)).length +
+    progressKeys(userId).length
+  );
 };

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { SESSION_KEY, preferenceKey } from "./keys";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SESSION_KEY, preferenceKey, progressKey } from "./keys";
 import {
   STORE_VERSION,
   countStoredKeys,
@@ -256,5 +256,72 @@ describe("hostile storage", () => {
 
     window.localStorage.setItem(storeKey(ALICE, "documents"), '{"id":"doc"}');
     expect(readCollection(ALICE, "documents", [])).toEqual([]);
+  });
+});
+
+describe("resetStore and reading positions", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  it("removes reading positions, which the stale sweep deliberately keeps", () => {
+    // `isOwnedKey` excludes the progress prefix so a record-version bump does
+    // not throw away where someone had got to. `resetStore` filtered the same
+    // list, so "Reset all local data" quietly left every position behind — one
+    // predicate answering two different questions.
+    window.localStorage.setItem(
+      progressKey("user_mock_boyan", "ver_reading_along"),
+      JSON.stringify({
+        positionMs: 40_000,
+        durationMs: 94_105,
+        updatedAt: "x",
+      }),
+    );
+    window.localStorage.setItem(storeKey("user_mock_boyan", "documents"), "[]");
+
+    expect(resetStore()).toBe(2);
+    expect(
+      window.localStorage.getItem(
+        progressKey("user_mock_boyan", "ver_reading_along"),
+      ),
+    ).toBeNull();
+  });
+
+  it("removes only the named account's positions", () => {
+    const mine = progressKey("user_mock_boyan", "ver_reading_along");
+    const theirs = progressKey("user_mock_dana", "ver_reading_along");
+    const value = JSON.stringify({
+      positionMs: 40_000,
+      durationMs: 94_105,
+      updatedAt: "x",
+    });
+    window.localStorage.setItem(mine, value);
+    window.localStorage.setItem(theirs, value);
+
+    resetStore("user_mock_boyan");
+
+    expect(window.localStorage.getItem(mine)).toBeNull();
+    expect(window.localStorage.getItem(theirs)).toBe(value);
+  });
+
+  it("counts what it would remove, positions included", () => {
+    // The settings screen asks this before offering the reset. Answering
+    // "nothing to reset" and then removing something is the disagreement this
+    // project keeps finding in different places.
+    window.localStorage.setItem(
+      progressKey("user_mock_boyan", "ver_reading_along"),
+      JSON.stringify({
+        positionMs: 40_000,
+        durationMs: 94_105,
+        updatedAt: "x",
+      }),
+    );
+    expect(countStoredKeys()).toBe(1);
+  });
+
+  it("leaves device preferences alone", () => {
+    window.localStorage.setItem(preferenceKey("library-view"), "grid");
+    resetStore();
+    expect(window.localStorage.getItem(preferenceKey("library-view"))).toBe(
+      "grid",
+    );
   });
 });

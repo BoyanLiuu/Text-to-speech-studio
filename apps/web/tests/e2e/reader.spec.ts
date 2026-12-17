@@ -299,3 +299,310 @@ test("previous sentence restarts the current one before leaving it", async ({
     .poll(() => highlighted(page, "readalong-sentence"), { timeout: 5_000 })
     .not.toBe(second);
 });
+
+test("where you got to is remembered and offered back", async ({ page }) => {
+  // §5: local device progress, scoped by account and version, no cross-device
+  // sync. Told rather than done silently — a recording that opens 40 seconds in
+  // with no explanation reads as a broken seek.
+  await openFixture(page);
+  await page.getByLabel("Position").fill("40000");
+  // Leaving by a link rather than `page.goto`, which is how a reader leaves.
+  //
+  // This exercises the `pagehide` listener, not the effect cleanup: crossing
+  // from the `(reader)` group to `(workspace)` turns out to be a document
+  // navigation, so `pagehide` fires either way. Removing the cleanup's own
+  // `save()` leaves this green. The cleanup is kept anyway — a client-side
+  // navigation that stays inside one layout fires no `pagehide`, and there is
+  // no such route today — but nothing here proves it, and saying otherwise
+  // would be the kind of comment this project keeps having to correct.
+  await page.getByRole("link", { name: "Back to the document" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Reading Along", level: 1 }),
+  ).toBeVisible();
+
+  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await expect(page.getByText("Picked up where you left off")).toBeVisible();
+  await expect(page.getByText(/Resumed at 0:40/)).toBeVisible();
+  expect(
+    Number(await page.getByLabel("Position").inputValue()),
+  ).toBeGreaterThan(35_000);
+
+  // And it can be refused.
+  await page.getByRole("button", { name: "Start from the beginning" }).click();
+  expect(Number(await page.getByLabel("Position").inputValue())).toBe(0);
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+});
+
+test("a recording played to the end opens at the beginning next time", async ({
+  page,
+}) => {
+  // Resuming four seconds from the end gives the reader a few words and then
+  // silence, so finishing clears the position rather than storing it.
+  await openFixture(page);
+  await page.getByLabel("Position").fill("93000");
+  await page.getByRole("link", { name: "Back to the document" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Reading Along", level: 1 }),
+  ).toBeVisible();
+
+  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+  expect(Number(await page.getByLabel("Position").inputValue())).toBe(0);
+});
+
+test("reading preferences survive a reload", async ({ page }) => {
+  // Device-scoped and unversioned, like the library view: how large the text is
+  // describes the screen in front of it, not the person signed in.
+  await openFixture(page);
+
+  await page.getByLabel("Serif").check();
+  await page.getByLabel("Text size").selectOption("24");
+  await page.getByLabel("Line length").selectOption("960");
+  await page.getByLabel("Highlight the sentence").uncheck();
+
+  await page.reload();
+  await expect(page.getByText(/181 words timed/)).toBeVisible();
+
+  await expect(page.getByLabel("Serif")).toBeChecked();
+  await expect(page.getByLabel("Text size")).toHaveValue("24");
+  await expect(page.getByLabel("Line length")).toHaveValue("960");
+  await expect(page.getByLabel("Highlight the sentence")).not.toBeChecked();
+  expect(await highlighted(page, "readalong-sentence")).toBeNull();
+});
+
+test("scrolling hands control back to the reader, and a seek takes it again", async ({
+  page,
+}) => {
+  // §5: auto-follow "suspends on manual scroll/selection, jump explicitly
+  // resumes". A control that has quietly stopped working is worse than one that
+  // says why, so the suspension is stated.
+  await openFixture(page);
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  await page.mouse.wheel(0, 400);
+  await expect(page.getByText("Scrolling is yours for now")).toBeVisible();
+
+  // An explicit jump is the reader saying where they want to be, which is the
+  // same thing auto-follow is for.
+  await page.getByRole("button", { name: "Next sentence" }).click();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("auto-follow can be turned off and stays off", async ({ page }) => {
+  await openFixture(page);
+  await page.getByLabel("Scroll to keep up").uncheck();
+  await page.reload();
+  await expect(page.getByText(/181 words timed/)).toBeVisible();
+  await expect(page.getByLabel("Scroll to keep up")).not.toBeChecked();
+
+  // With it off, scrolling raises no notice: there is nothing to suspend.
+  await page.getByRole("button", { name: "Play" }).click();
+  await page.mouse.wheel(0, 400);
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("auto-follow's own scrolling does not suspend auto-follow", async ({
+  page,
+}) => {
+  // The guard that makes this work is a timestamp, not a boolean: smooth
+  // scrolling emits `scroll` events for several hundred milliseconds after the
+  // call, and a boolean cleared on the first of them reads the second as the
+  // reader taking over. Without the guard the reader scrolls once, suspends
+  // itself, and never follows again.
+  //
+  // A short viewport so the active sentence leaves the comfortable band within
+  // seconds rather than within a minute — this is about the scroll, not about
+  // how long the fixture is.
+  await page.setViewportSize({ width: 900, height: 400 });
+  await openFixture(page);
+
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect
+    .poll(() => highlighted(page, "readalong-word"), { timeout: 15_000 })
+    .not.toBe("Reading");
+
+  // Long enough for several sentence changes, and so for several auto-scrolls.
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY), { timeout: 20_000 })
+    .toBeGreaterThan(0);
+
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("a first listen is never told it is resuming", async ({ page }) => {
+  // The resume notice was derived from a live subscription that this screen's
+  // own ten-second save fed back into: eleven seconds into a first listen the
+  // reader was told "picked up where you left off — resumed at 0:10", with a
+  // button offering to send them back to the start of something they had never
+  // left. A notice about a previous visit has to come from a value a previous
+  // visit wrote.
+  await openFixture(page);
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Play" }).click();
+  // Past the save interval, and then some.
+  await expect
+    .poll(() => page.getByLabel("Position").inputValue(), { timeout: 30_000 })
+    .not.toBe("0");
+  await page.waitForFunction(
+    () => {
+      const slider = document.querySelector<HTMLInputElement>(
+        'input[aria-label="Position"]',
+      );
+      return Number(slider?.value ?? 0) > 13_000;
+    },
+    undefined,
+    { timeout: 30_000 },
+  );
+
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+});
+
+test("a scroll made with following switched off does not resurface", async ({
+  page,
+}) => {
+  // Suspension used to be recorded regardless of the preference and never
+  // cleared when it was switched back on, so a scroll made while the feature was
+  // off waited to announce itself the moment it was switched on.
+  await openFixture(page);
+  await page.getByLabel("Scroll to keep up").uncheck();
+
+  await page.getByRole("button", { name: "Play" }).click();
+  await page.mouse.wheel(0, 400);
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+
+  await page.getByLabel("Scroll to keep up").check();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("switching following off and on again clears a suspension", async ({
+  page,
+}) => {
+  // The case the suspend-time guard cannot cover: the suspension here was
+  // recorded legitimately, while following was on. Carrying it across the toggle
+  // meant the feature came back already broken, and ticking the box did nothing
+  // visible. Two mechanisms guard this pair — refusing to record a suspension
+  // while off, and clearing one when the reader asks for following again — and
+  // only this test distinguishes the second.
+  await openFixture(page);
+  await page.getByRole("button", { name: "Play" }).click();
+  await page.mouse.wheel(0, 400);
+  await expect(page.getByText("Scrolling is yours for now")).toBeVisible();
+
+  await page.getByLabel("Scroll to keep up").uncheck();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+  await page.getByLabel("Scroll to keep up").check();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("resetting all local data forgets where you got to", async ({
+  page,
+}, testInfo) => {
+  testInfo.skip(
+    testInfo.project.name !== "chromium",
+    "the reset control sits behind the mobile sheet navigation; the rule under test is which keys `resetStore` covers, which is viewport-independent",
+  );
+  // The progress keys are exempt from the stale-version sweep so a version bump
+  // does not throw away a reading position. That exemption also quietly
+  // exempted them from the reset, so "Reset all local data" left every position
+  // behind — one predicate answering two different questions.
+  await openFixture(page);
+  await page.getByLabel("Position").fill("40000");
+  await page.getByRole("link", { name: "Back to the document" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Reading Along", level: 1 }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: "Switch identity" }).click();
+  await page.getByRole("button", { name: "Reset all local data" }).click();
+
+  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await expect(page.getByText(/181 words timed/)).toBeVisible();
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+  expect(Number(await page.getByLabel("Position").inputValue())).toBe(0);
+});
+
+test("a recording with no audio is not told it is resuming", async ({
+  page,
+}) => {
+  // `resumePosition` accepts any position when the duration is 0, so a slow
+  // connection does not lose the resume — which makes it the wrong thing to
+  // render from. A version with no audio never reports a duration at all, so
+  // the notice sat beside "this recording was simulated" offering to restart
+  // something that cannot play, and the button was a no-op because there is no
+  // media element to seek.
+  await signIn(page);
+
+  // Give that version a saved position directly: there is no way to create one
+  // through the UI, because there is nothing to play.
+  await page.addInitScript(() => {
+    window.localStorage.setItem(
+      "readalong:progress:user_mock_boyan:ver_spanish_lucia",
+      JSON.stringify({
+        positionMs: 40_000,
+        durationMs: 564_000,
+        updatedAt: "2026-12-16T21:00:00.000Z",
+      }),
+    );
+  });
+
+  await page.goto("/app/read/ver_spanish_lucia");
+  await expect(page.getByText("This recording was simulated")).toBeVisible();
+  await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
+});
+
+test("scrolling before playback does not switch following off", async ({
+  page,
+}) => {
+  // The banner said "the page has stopped following the audio" about audio that
+  // had never started, and follow then stayed off for the whole session unless
+  // the reader noticed the notice and pressed the button in it.
+  await openFixture(page);
+
+  await page.mouse.wheel(0, 400);
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+
+  // And following still works once playback begins.
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+});
+
+test("following again catches up within the same sentence", async ({
+  page,
+}) => {
+  // `followedSentenceRef` is only written inside the follow gate, so resuming
+  // inside the sentence that was active at suspension left the page exactly
+  // where the reader had scrolled it until the next sentence boundary —
+  // "Follow again" clearing the banner and doing nothing visible.
+  await page.setViewportSize({ width: 900, height: 500 });
+  await openFixture(page);
+
+  await page.getByRole("button", { name: "Play" }).click();
+  await expect
+    .poll(() => highlighted(page, "readalong-word"), { timeout: 15_000 })
+    .not.toBe("Reading");
+
+  // Scroll somewhere the active sentence is not, and stop following.
+  //
+  // Retried, because a wheel inside the two-second self-scroll window is
+  // ignored on purpose — see `isSelfScroll`. That is the documented cost of
+  // claiming a window rather than guessing when an animation ended, and "scroll
+  // again and it takes" is what a reader experiences.
+  await expect(async () => {
+    await page.mouse.wheel(0, 1200);
+    await expect(page.getByText("Scrolling is yours for now")).toBeVisible({
+      timeout: 1_000,
+    });
+  }).toPass({ timeout: 20_000 });
+  const scrolledTo = await page.evaluate(() => window.scrollY);
+
+  await page.getByRole("button", { name: "Follow again" }).click();
+  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
+
+  // The page comes back to the audio rather than waiting for a sentence change.
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY), { timeout: 6_000 })
+    .not.toBe(scrolledTo);
+});

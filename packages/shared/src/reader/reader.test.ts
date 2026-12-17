@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildByteBoundaryMap, toUtf16Index, UNMAPPED } from "./offsets";
+import { followDelta } from "./follow";
 import { findParagraphAt, splitParagraphs } from "./paragraphs";
 import {
   compileMarks,
@@ -515,5 +516,86 @@ describe("findParagraphAt", () => {
     for (let index = -1; index <= snapshot.length + 1; index += 1) {
       expect(findParagraphAt(paragraphs, index)).toBe(scan(index));
     }
+  });
+});
+
+describe("followDelta", () => {
+  const viewportHeight = 1000;
+
+  it("stays put while the sentence begins inside the comfortable band", () => {
+    // The case that matters most: a reader following along does not want the
+    // page moving under them on every sentence.
+    for (const sentenceTop of [120, 300, 500, 780]) {
+      expect(followDelta({ sentenceTop, viewportHeight })).toBe(0);
+    }
+  });
+
+  it("pulls a sentence up when it starts below the band", () => {
+    const delta = followDelta({ sentenceTop: 900, viewportHeight });
+    expect(delta).toBeGreaterThan(0);
+    // Lands at the target, not at the top: 900 - 300.
+    expect(delta).toBe(600);
+  });
+
+  it("pulls a sentence down when it has been scrolled past", () => {
+    // Negative, because the page scrolls back up. Reaching this means the
+    // reader is looking somewhere above the audio.
+    expect(followDelta({ sentenceTop: -200, viewportHeight })).toBe(-500);
+  });
+
+  it("ignores a sentence longer than the band", () => {
+    // Only the start is tested. A paragraph-length sentence beginning
+    // comfortably is being read from its first word; scrolling to fit all of it
+    // would push that word off the top.
+    expect(followDelta({ sentenceTop: 200, viewportHeight })).toBe(0);
+  });
+
+  it("does nothing without a viewport", () => {
+    // Server render, or a hidden element. Dividing by zero here would produce a
+    // NaN scroll, which silently does nothing and looks like a logic bug.
+    expect(followDelta({ sentenceTop: 500, viewportHeight: 0 })).toBe(0);
+  });
+
+  it("is symmetric about its own band edges", () => {
+    // The boundaries are inclusive on both sides, so a sentence sitting exactly
+    // on an edge does not oscillate between moving and not moving as the page
+    // settles a pixel either way.
+    expect(followDelta({ sentenceTop: 120, viewportHeight })).toBe(0);
+    expect(followDelta({ sentenceTop: 119, viewportHeight })).not.toBe(0);
+    expect(followDelta({ sentenceTop: 780, viewportHeight })).toBe(0);
+    expect(followDelta({ sentenceTop: 781, viewportHeight })).not.toBe(0);
+  });
+});
+
+describe("followDelta with fixed chrome", () => {
+  it("measures the band against readable height, not window height", () => {
+    // The player is fixed to the bottom and about 150px tall, so part of what
+    // `innerHeight` reports is not readable. A sentence at 300px of a 400px
+    // viewport was judged comfortable while sitting entirely behind the player,
+    // and so was never scrolled into view.
+    const hidden = { sentenceTop: 300, viewportHeight: 400, bottomInset: 150 };
+    expect(followDelta(hidden)).not.toBe(0);
+    // Without the inset the same position looks fine, which is the bug.
+    expect(followDelta({ sentenceTop: 300, viewportHeight: 400 })).toBe(0);
+  });
+
+  it("targets a position inside the readable area", () => {
+    // 30% of 250 readable pixels, not of 400.
+    expect(
+      followDelta({ sentenceTop: 300, viewportHeight: 400, bottomInset: 150 }),
+    ).toBe(225);
+  });
+
+  it("does nothing when chrome covers the whole viewport", () => {
+    // Nothing is readable, so no scroll position is better than another.
+    expect(
+      followDelta({ sentenceTop: 100, viewportHeight: 150, bottomInset: 150 }),
+    ).toBe(0);
+  });
+
+  it("ignores a negative inset", () => {
+    expect(
+      followDelta({ sentenceTop: 500, viewportHeight: 1000, bottomInset: -50 }),
+    ).toBe(followDelta({ sentenceTop: 500, viewportHeight: 1000 }));
   });
 });

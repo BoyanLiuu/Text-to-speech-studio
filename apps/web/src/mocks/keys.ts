@@ -74,3 +74,23 @@ export const PREFERENCE_PREFIX = `${KEY_PREFIX}:pref:`;
 
 export const preferenceKey = (name: string): string =>
   `${PREFERENCE_PREFIX}${name}`;
+
+/**
+ * Where a reader got to, per account and per recording.
+ *
+ * A third family, because it is none of the other three. It is not a *record*:
+ * nothing on a server will ever hold it, §5 says "no cross-device sync", and
+ * §7 lists resetting it independently of cloud content. It is not a *device
+ * preference* either — two people sharing a laptop have different places in the
+ * same recording, so unlike the font size this is scoped by account.
+ *
+ * Unversioned, and therefore exempt from the record sweep, for the same reason
+ * the session key is: a record-version bump must not throw away where someone
+ * had got to. The shape is validated on read instead, which is the cost of not
+ * versioning it and is cheaper than the alternative. A position pointing at a
+ * version that no longer exists is harmless — nothing resolves it.
+ */
+export const PROGRESS_PREFIX = `${KEY_PREFIX}:progress:`;
+
+export const progressKey = (userId: string, versionId: string): string =>
+  `${PROGRESS_PREFIX}${userId}:${versionId}`;
