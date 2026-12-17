@@ -4,7 +4,7 @@ import type {
   JobSummary,
   UsageSummary,
 } from "@readalong/shared/contracts";
-import { deriveUsage, seedDocuments, seedJobs } from "./fixtures";
+import { deriveUsage, seedDocuments, seedJobs, seedTexts } from "./fixtures";
 import { isSimulated, projectAnyJob, type StoredJob } from "./stored-job";
 import { seedVersions, sizeOf } from "./versions";
 import { readCollection, writeCollection } from "./store";
@@ -47,6 +47,9 @@ const ensureSeeded = (userId: string): void => {
   // Derived from the documents rather than listed separately, so
   // `audioVersionCount` and the number of version records cannot disagree.
   writeCollection(userId, VERSIONS, seedVersions(documents));
+  // The fixture document's body, so the reader has the exact snapshot its
+  // committed marks address. Everything else falls through to filler.
+  writeCollection(userId, TEXTS, seedTexts(userId));
   markSeeded(userId);
 };
 

@@ -8,6 +8,7 @@ import { isTerminalJobStatus } from "@readalong/shared/domain";
 import { COST, RATE } from "@readalong/shared/limits";
 import { GENERATED_DOCUMENTS } from "./generated-documents";
 import { MOCK_IDENTITIES } from "./identities";
+import { READING_ALONG_TEXT } from "./reading-along-text";
 import type { StoredJob } from "./stored-job";
 
 /**
@@ -22,8 +23,49 @@ import type { StoredJob } from "./stored-job";
  * is one you cannot review.
  */
 
+/**
+ * Measured duration of the committed fixture audio, from its manifest.
+ *
+ * A constant rather than a read of `manifest.json`: the seed runs in the browser
+ * and synchronously, and the figure has to agree with the file. A test compares
+ * the two.
+ */
+export const READING_ALONG_DURATION_MS = 94_105;
+
 const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
   [MOCK_IDENTITIES.boyan.userId]: [
+    {
+      /**
+       * The one document with real matching audio.
+       *
+       * FEATURE_ARCHITECTURE.md §1 requires a "known matching sample to
+       * demonstrate full reading" and forbids attaching mismatching marks to
+       * arbitrary text. Every other fixture here declares a recording it does
+       * not have, which is correct — a simulated job must not pretend to have
+       * produced audio. This one's assets are committed under
+       * `public/fixtures/reading-along/` and its marks were measured from the
+       * audio, so the reader can be judged on real synchronization.
+       *
+       * `voiceId` is the macOS voice that actually spoke it, not a Polly voice.
+       * Naming a catalog voice would be the same lie as mismatched marks.
+       */
+      id: "doc_reading_along",
+      title: "Reading Along",
+      codePointCount: [...READING_ALONG_TEXT].length,
+      languageCodes: ["en-US"],
+      tags: ["sample"],
+      favorite: false,
+      audioVersionCount: 1,
+      latestVersion: {
+        id: "ver_reading_along",
+        capability: "FULL",
+        compatibility: "CURRENT",
+        voiceId: "Samantha",
+        durationMs: READING_ALONG_DURATION_MS,
+      },
+      createdAt: "2026-12-16T21:00:00.000Z",
+      updatedAt: "2026-12-16T21:00:00.000Z",
+    },
     {
       id: "doc_meditations",
       title: "Meditations, Book II",
@@ -342,6 +384,19 @@ export const seedDocuments = (userId: string): DocumentSummary[] => {
   if (userId !== MOCK_IDENTITIES.boyan.userId) return hand;
   return [...hand, ...structuredClone(GENERATED_DOCUMENTS)];
 };
+
+/**
+ * Stored body text for seeded documents.
+ *
+ * Only the fixture document has one. The rest fall through to
+ * `placeholderTextFor`, which is honest about being filler — and which must stay
+ * that way, because text the reader could play against audio it does not have is
+ * exactly what §1 forbids.
+ */
+export const seedTexts = (userId: string): { id: string; text: string }[] =>
+  userId === MOCK_IDENTITIES.boyan.userId
+    ? [{ id: "doc_reading_along", text: READING_ALONG_TEXT }]
+    : [];
 
 /**
  * The job fixtures, with the in-flight one anchored to the moment of seeding.

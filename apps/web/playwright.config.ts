@@ -3,6 +3,21 @@ import { defineConfig, devices } from "@playwright/test";
 const PORT = 3043;
 const BASE_URL = `http://localhost:${PORT}`;
 
+/**
+ * Media flags for the reader tests, which play the committed fixture audio.
+ *
+ * `--autoplay-policy` because the reader's own `play()` is triggered by a click
+ * Playwright synthesizes, and Chromium's gesture heuristics are not something to
+ * stake a timing suite on. `--mute-audio` because a test run should not make
+ * noise on a developer's machine; it does not affect `currentTime`, which is
+ * what every assertion here reads.
+ */
+const MEDIA = {
+  launchOptions: {
+    args: ["--autoplay-policy=no-user-gesture-required", "--mute-audio"],
+  },
+};
+
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
@@ -14,11 +29,11 @@ export default defineConfig({
     trace: "on-first-retry",
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"], ...MEDIA } },
     // The reader is a mobile-first surface (D027), and the offline guarantee
     // has to hold on the viewport where the sheet navigation renders instead of
     // the sidebar — that is a different component tree, with its own imports.
-    { name: "mobile", use: { ...devices["Pixel 7"] } },
+    { name: "mobile", use: { ...devices["Pixel 7"], ...MEDIA } },
   ],
   webServer: {
     // Production build, not `dev`: the development server fetches source maps

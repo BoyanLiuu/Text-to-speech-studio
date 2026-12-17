@@ -15,7 +15,7 @@ export const KEY_PREFIX = "readalong";
  * first-class, and the whole store is deleted at M05 when PostgreSQL takes
  * over.
  */
-export const STORE_VERSION = "v2";
+export const STORE_VERSION = "v3";
 // v1 → v2 at M02 slice 5: records gained a `versions` collection and a `texts`
 // collection. Because seeding is guarded by a per-owner sentinel, a browser
 // holding v1 records would never have received either — the document page would
@@ -23,6 +23,18 @@ export const STORE_VERSION = "v2";
 // delete endpoints would have answered NOT_FOUND for recordings the library
 // listed. Bumping the version discards the old records and re-seeds, which is
 // exactly what the version in the key is for.
+//
+// v2 → v3 at M03 slice 1: the fixtures gained `doc_reading_along`, its version
+// record and a seeded `texts` entry — the one recording with real matching
+// audio, which is the entire point of the milestone. The same sentinel meant a
+// browser holding v2 records would have had a library with no such row and a
+// reader that 404s on `ver_reading_along`.
+//
+// Third time for this class. Adding anything to a guarded seed is a migration,
+// and the suite cannot see it, because a fresh browser is the one case that
+// works. The question to ask of any change to `seedDocuments`, `seedJobs`,
+// `seedVersions` or `seedTexts` is "what does a browser that already ran the
+// previous version do".
 
 /** `readalong:v1:user_mock_boyan:documents` */
 export const storeKey = (userId: string, collection: string): string =>

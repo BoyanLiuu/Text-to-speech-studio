@@ -548,3 +548,67 @@ export const retryStageRequestSchema = z
   .object({ stage: z.enum(STAGE_TYPES) })
   .strict();
 export type RetryStageRequest = z.infer<typeof retryStageRequestSchema>;
+
+/**
+ * Why a recording cannot be read along with.
+ *
+ * `SIMULATED_RECORDING` is the phase-1 state and the honest one.
+ * FEATURE_ARCHITECTURE.md §1 forbids attaching mismatching marks or audio to
+ * arbitrary text as if they were genuine synthesis, so a job that simulated a
+ * success produced a version record and no assets. Saying so is the required
+ * state, not a gap: the alternative — playing *some* audio over *some* text —
+ * is the one thing the reader must never do.
+ */
+export const READER_UNAVAILABLE_REASONS = [
+  "SIMULATED_RECORDING",
+  "ASSETS_PENDING",
+  "ASSETS_DELETED",
+] as const;
+export type ReaderUnavailableReason =
+  (typeof READER_UNAVAILABLE_REASONS)[number];
+
+/**
+ * Everything the reader needs for one recording, in one response.
+ *
+ * One request rather than three, because the three are useless apart: text
+ * without marks cannot highlight, marks without the exact text they address are
+ * dangerous, and audio without either is a media player. They are fetched
+ * together so there is no state in which the reader holds two of the three.
+ */
+export const readerBundleSchema = z.object({
+  version: audioVersionSchema,
+  documentId: z.string(),
+  documentTitle: z.string(),
+  /**
+   * The immutable text this recording was synthesized from — not the document's
+   * current text. D011: an outdated recording stays playable against its own
+   * snapshot, and showing the current text beside old audio is the specific
+   * mistake that teaches a reader the highlighting is broken.
+   */
+  snapshotText: z.string(),
+  snapshotHash: z.string(),
+  /**
+   * Whether `snapshotText` really is the text this recording was synthesized
+   * from, or the document's current text standing in for it.
+   *
+   * False for everything but the committed fixture, because phase 1 stores no
+   * snapshots. The reader needs this to choose what to claim: telling a reader
+   * that mismatched text is "the text as it was recorded" makes correct
+   * synchronization look broken, which is the one impression this product
+   * cannot afford.
+   */
+  snapshotIsExact: z.boolean(),
+  /** Null when the recording has no real asset; see `unavailable`. */
+  audioUrl: z.string().nullable(),
+  marksUrl: z.string().nullable(),
+  unavailable: z.enum(READER_UNAVAILABLE_REASONS).nullable(),
+  /** From the asset, not estimated. Null when there is no asset. */
+  durationMs: z.number().int().nonnegative().nullable(),
+  /**
+   * A locally produced development fixture rather than provider output. Shown
+   * in the UI, not only recorded here — a reader judging synchronization should
+   * know what spoke the words.
+   */
+  synthetic: z.boolean(),
+});
+export type ReaderBundle = z.infer<typeof readerBundleSchema>;

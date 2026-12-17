@@ -116,3 +116,39 @@
     @apply bg-background text-foreground;
   }
 }
+
+/**
+ * Reader highlights.
+ *
+ * Painted through the CSS Custom Highlight API, which is why these are
+ * `::highlight()` pseudo-elements and not classes: the ranges are set
+ * imperatively over text that never re-renders, so there is no element to put a
+ * class on. That is the point — see `highlight-painter.ts`.
+ *
+ * Only a small set of properties is honoured inside `::highlight()`. Background
+ * and colour work; padding, borders and transforms do not, and a layout change
+ * here would reflow the document mid-playback anyway.
+ *
+ * The word sits on top of the sentence: both ranges are painted at once and the
+ * word range is inside the sentence range. Which one wins is set by the
+ * `priority` the painter assigns, not by these rules — see `withPriority`.
+ */
+@layer base {
+  ::highlight(readalong-sentence) {
+    background-color: oklch(0.92 0.04 240);
+  }
+  ::highlight(readalong-word) {
+    background-color: oklch(0.84 0.12 85);
+    text-decoration-line: underline;
+    text-decoration-thickness: 2px;
+    text-underline-offset: 3px;
+  }
+
+  .dark ::highlight(readalong-sentence) {
+    background-color: oklch(0.33 0.05 240);
+  }
+  .dark ::highlight(readalong-word) {
+    background-color: oklch(0.52 0.13 85);
+    color: oklch(0.99 0 0);
+  }
+}

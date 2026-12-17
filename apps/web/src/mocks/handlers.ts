@@ -11,6 +11,7 @@ import {
   createDocumentResponseSchema,
   createGenerationRequestSchema,
   createGenerationResponseSchema,
+  readerBundleSchema,
   retryStageRequestSchema,
   deletionResultSchema,
   documentDetailSchema,
@@ -53,6 +54,7 @@ import {
   voicesFor,
 } from "@readalong/shared/voices";
 import { delay, http, HttpResponse } from "msw";
+import { READING_ALONG_DURATION_MS } from "./fixtures";
 import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
 import {
   isSimulated,
@@ -75,8 +77,13 @@ import {
   saveVersions,
   writeText,
 } from "./repository";
+import { READING_ALONG_TEXT } from "./reading-along-text";
 import { activeIdentityKey } from "./session";
 import { estimateDurationMs } from "./versions";
+
+/** Where the committed fixture assets are served from. Same origin, no network. */
+const READING_ALONG_BASE = "/fixtures/reading-along";
+const READING_ALONG_VERSION_ID = "ver_reading_along";
 
 /**
  * MSW handlers for `/api/v1`. These are the only implementation of the API in
@@ -719,6 +726,80 @@ export const handlers = [
    * `confirm=true` performs the second phase. The UI calls both in sequence; a
    * real client would be told the first phase succeeded and poll.
    */
+  /**
+   * Everything the reader needs for one recording.
+   *
+   * The snapshot text served here is the text the recording was made from, and
+   * in phase 1 only one recording has a real one: the committed fixture, whose
+   * marks were measured from its own audio. Every other version is a simulated
+   * success and is reported as `SIMULATED_RECORDING` with no assets at all.
+   *
+   * That refusal is the feature. §1 forbids attaching mismatching marks or
+   * audio to arbitrary text as genuine synthesis, and a reader that played
+   * *some* audio while highlighting *some* words would be worse than one that
+   * says it has nothing — it would look like it worked.
+   */
+  http.get("/api/v1/audio-versions/:id/reader", async ({ params }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    const id = String(params.id);
+    const version = listVersions(auth.userId).find(
+      (candidate) => candidate.id === id,
+    );
+    if (version === undefined) {
+      return errorResponse("NOT_FOUND", "No such recording.");
+    }
+
+    const document = listDocuments(auth.userId).find(
+      (candidate) => candidate.id === version.documentId,
+    );
+    if (document === undefined) {
+      // A version whose document is gone. It still occupies storage — §4 is
+      // explicit that an orphan's bytes exist — but there is nothing to read.
+      return errorResponse("NOT_FOUND", "No such recording.");
+    }
+
+    await delay(LATENCY_MS);
+
+    const isFixture = version.id === READING_ALONG_VERSION_ID;
+    const snapshotText = isFixture
+      ? READING_ALONG_TEXT
+      : (readText(auth.userId, version.documentId) ??
+        placeholderTextFor(document));
+
+    return HttpResponse.json(
+      readerBundleSchema.parse({
+        version,
+        documentId: document.id,
+        documentTitle: document.title,
+        snapshotText,
+        snapshotHash: await hashCanonicalText(snapshotText),
+        snapshotIsExact: isFixture,
+        audioUrl:
+          isFixture && !version.deleting
+            ? `${READING_ALONG_BASE}/audio.m4a`
+            : null,
+        marksUrl:
+          isFixture && !version.deleting
+            ? `${READING_ALONG_BASE}/marks.jsonl`
+            : null,
+        // `deleting` first. Checking `isFixture` first made the one version with
+        // real assets the one version that could never report being removed: a
+        // stranded delete served audio and played normally while the document
+        // page said "Deleting".
+        unavailable: version.deleting
+          ? "ASSETS_DELETED"
+          : isFixture
+            ? null
+            : "SIMULATED_RECORDING",
+        durationMs:
+          isFixture && !version.deleting ? READING_ALONG_DURATION_MS : null,
+        synthetic: isFixture,
+      }),
+    );
+  }),
+
   http.delete("/api/v1/audio-versions/:id", async ({ params, request }) => {
     const auth = authorize();
     if (!auth.ok) return auth.response;

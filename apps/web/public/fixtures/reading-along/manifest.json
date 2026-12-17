@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "title": "Reading Along",
+  "languageCode": "en-US",
+  "voice": "macos:Samantha",
+  "engine": "macos-say",
+  "synthetic": true,
+  "durationMs": 94105,
+  "offsetEncoding": "utf-8-bytes",
+  "timingPolicy": "Word times are measured from per-word synthesis, not estimated. Sentence times are the first word's measured start.",
+  "wordMarkCount": 181,
+  "sentenceMarkCount": 15,
+  "files": [
+    "audio.m4a",
+    "marks.jsonl",
+    "text.txt"
+  ]
+}
