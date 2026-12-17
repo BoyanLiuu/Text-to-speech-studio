@@ -12,7 +12,8 @@
     "./voices": "./src/voices/index.ts",
     "./generation": "./src/generation/index.ts",
     "./reader": "./src/reader/index.ts",
-    "./export": "./src/export/index.ts"
+    "./export": "./src/export/index.ts",
+    "./usage": "./src/usage/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

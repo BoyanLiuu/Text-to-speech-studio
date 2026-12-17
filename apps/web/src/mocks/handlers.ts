@@ -12,6 +12,7 @@ import {
   createGenerationRequestSchema,
   createGenerationResponseSchema,
   readerBundleSchema,
+  usageDetailSchema,
   retryStageRequestSchema,
   deletionResultSchema,
   documentDetailSchema,
@@ -78,6 +79,11 @@ import {
   writeText,
 } from "./repository";
 import { READING_ALONG_TEXT } from "./reading-along-text";
+import {
+  deriveLedger,
+  deriveStorageBreakdown,
+  reclaimableBytes,
+} from "@readalong/shared/usage";
 import { activeIdentityKey } from "./session";
 import { estimateDurationMs } from "./versions";
 
@@ -355,6 +361,50 @@ export const handlers = [
     if (!auth.ok) return auth.response;
     await delay(LATENCY_MS);
     return HttpResponse.json(usageSummarySchema.parse(readUsage(auth.userId)));
+  }),
+
+  /**
+   * The usage page: the summary, a storage breakdown and recent ledger entries.
+   *
+   * Separate from `/usage` because the dashboard embeds that one, and assembling
+   * a per-document breakdown on every home-page load is work nobody asked for.
+   */
+  http.get("/api/v1/usage/detail", async () => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+    await delay(LATENCY_MS);
+
+    const nowMs = Date.now();
+    /**
+     * Jobs first, and the summary with them.
+     *
+     * `readUsage` reads the jobs, and reading jobs *writes*: `settleFinishedJobs`
+     * materializes an `AudioVersion` for any simulated job that has since
+     * finished. Snapshotting the versions before that happened gave a response
+     * whose own two storage figures disagreed — the "Used" meter counted the new
+     * recording and the breakdown below it did not, until a reload.
+     */
+    const summary = readUsage(auth.userId);
+    const ledger = deriveLedger(
+      // Projected, like every other job read. The stored status of a simulated
+      // job is a placeholder, and a ledger built from it would report every
+      // finished generation as still reserved.
+      listJobs(auth.userId).map((job) => projectAnyJob(job, nowMs)),
+    );
+    const documents = listDocuments(auth.userId);
+    const versions = listVersions(auth.userId);
+    const breakdown = deriveStorageBreakdown(documents, versions);
+
+    return HttpResponse.json(
+      usageDetailSchema.parse({
+        summary,
+        storage: {
+          ...breakdown,
+          reclaimableBytes: reclaimableBytes(breakdown),
+        },
+        ledger,
+      }),
+    );
   }),
 
   /** One request for the whole dashboard. See `homeSummarySchema`. */

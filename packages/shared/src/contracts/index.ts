@@ -612,3 +612,63 @@ export const readerBundleSchema = z.object({
   synthetic: z.boolean(),
 });
 export type ReaderBundle = z.infer<typeof readerBundleSchema>;
+
+/* --------------------------------------------------------------- usage page */
+
+/**
+ * The usage page's own request.
+ *
+ * Separate from `usageSummarySchema`, which the dashboard embeds: the summary is
+ * four numbers and this carries a per-document breakdown and a ledger. Putting
+ * the breakdown in the summary would make every home-page load assemble a list
+ * nobody is looking at.
+ *
+ * D023: the question this answers is "can I generate right now, and if not what
+ * do I delete". Historical charts are out of scope, which is why there is no
+ * series here and no date range to ask for.
+ */
+export const documentStorageSchema = z.object({
+  documentId: z.string(),
+  title: z.string(),
+  versionCount: z.number().int().nonnegative(),
+  bytes: z.number().int().nonnegative(),
+  outdatedBytes: z.number().int().nonnegative(),
+  outdatedVersionCount: z.number().int().nonnegative(),
+  /** Bytes whose removal is in flight. §4 releases quota only once confirmed. */
+  deletingBytes: z.number().int().nonnegative(),
+  /** Outdated and not already being removed — the honest cleanup offer. */
+  reclaimableBytes: z.number().int().nonnegative(),
+  /** Exactly the recordings that offer would remove. */
+  reclaimableVersionIds: z.array(z.string()),
+  /** Whether any recording would remain afterwards. The prompt depends on it. */
+  keepsARecording: z.boolean(),
+});
+
+export const ledgerEntrySchema = z.object({
+  id: z.string(),
+  kind: z.enum(["reserved", "consumed", "released"]),
+  at: z.iso.datetime(),
+  documentTitle: z.string(),
+  microdollars: z.number().int().nonnegative(),
+  note: z.string(),
+});
+
+export const usageDetailSchema = z.object({
+  summary: usageSummarySchema,
+  storage: z.object({
+    documents: z.array(documentStorageSchema),
+    /** Versions whose document is gone. §4: never pretend bytes do not exist. */
+    orphanedBytes: z.number().int().nonnegative(),
+    orphanedVersionIds: z.array(z.string()),
+    /** Orphans not already being removed — what the button may actually take. */
+    reclaimableOrphanBytes: z.number().int().nonnegative(),
+    reclaimableOrphanIds: z.array(z.string()),
+    totalBytes: z.number().int().nonnegative(),
+    /** What removing every outdated recording and orphan would free. */
+    reclaimableBytes: z.number().int().nonnegative(),
+  }),
+  /** Recent entries only, newest first. Not a complete account. */
+  ledger: z.array(ledgerEntrySchema),
+});
+export type UsageDetail = z.infer<typeof usageDetailSchema>;
+export type DocumentStorageEntry = z.infer<typeof documentStorageSchema>;
