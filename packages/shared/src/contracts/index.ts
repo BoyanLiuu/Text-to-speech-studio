@@ -20,6 +20,10 @@ import {
   STAGE_TYPES,
   VERSION_CAPABILITIES,
 } from "../domain/index";
+import {
+  ADMISSION_REFUSALS,
+  GENERATION_SCENARIOS,
+} from "../generation/scenarios";
 import { PAGINATION } from "../limits/index";
 
 export const SCHEMA_VERSION = 1;
@@ -496,3 +500,51 @@ export const deletionResultSchema = z.object({
   accountingRetained: z.literal(true),
 });
 export type DeletionResult = z.infer<typeof deletionResultSchema>;
+
+/* ----------------------------------------------------------- generations */
+
+export const createGenerationRequestSchema = z
+  .object({
+    documentId: z.string().max(64),
+    voiceId: z.string().max(64),
+    /**
+     * Development-only: which simulated lifecycle this job should follow.
+     *
+     * The real endpoint has no such field — a job does what the provider does.
+     * It exists because every state in `USER_FLOWS.md` §8 has to be reachable
+     * deliberately rather than by luck, and because MSW cannot be stubbed from
+     * the test runner, so a scenario has to be *requested* rather than injected.
+     */
+    scenario: z.enum(GENERATION_SCENARIOS).optional(),
+    /** Development-only: refuse admission, to exercise the rejection paths. */
+    refuse: z.enum(ADMISSION_REFUSALS).optional(),
+  })
+  .strict();
+export type CreateGenerationRequest = z.infer<
+  typeof createGenerationRequestSchema
+>;
+
+/**
+ * The answer to a generation request.
+ *
+ * `cached` is the case worth noticing: the same owner, document, snapshot and
+ * voice configuration already has a validated recording, so nothing is
+ * synthesized and nothing is charged. ARCHITECTURE.md §8 answers 200 for that
+ * and 202 for an accepted job, and the difference is the difference between
+ * spending money and not.
+ */
+export const createGenerationResponseSchema = z.object({
+  job: jobSummarySchema.nullable(),
+  cached: z.boolean(),
+  /** Set when `cached` — the recording that already exists. */
+  existingVersionId: z.string().nullable(),
+  reservedMicrodollars: z.number().int().nonnegative(),
+});
+export type CreateGenerationResponse = z.infer<
+  typeof createGenerationResponseSchema
+>;
+
+export const retryStageRequestSchema = z
+  .object({ stage: z.enum(STAGE_TYPES) })
+  .strict();
+export type RetryStageRequest = z.infer<typeof retryStageRequestSchema>;

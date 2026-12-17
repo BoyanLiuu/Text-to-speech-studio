@@ -203,9 +203,15 @@ test("the activity tab lists the jobs for this document only", async ({
   await openMeditations(page);
   await page.getByRole("tab", { name: /Activity/ }).click();
 
-  // The in-flight job for this document.
-  await expect(page.getByText("Audio: waiting on provider")).toBeVisible();
-  // And not another document's unresolved one.
+  // The in-flight job for this document. Its *state* rather than a stage label:
+  // this fixture is now simulated, because a fixed `PROCESSING` with no
+  // simulation was a job that ran forever — permanently occupying a
+  // concurrency slot and keeping the dashboard's poll alive. Which stage label
+  // shows is now a function of how far into the schedule the test happens to
+  // be, and pinning it would make this test about the clock.
+  await expect(page.getByText("Processing").first()).toBeVisible();
+  // And not another document's unresolved one. This is the assertion the test
+  // is named for; the activity list is filtered by document.
   await expect(page.getByText("PROVIDER_OUTCOME_UNKNOWN")).toHaveCount(0);
 });
 

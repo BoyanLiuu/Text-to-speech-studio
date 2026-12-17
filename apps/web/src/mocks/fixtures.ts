@@ -8,6 +8,7 @@ import { isTerminalJobStatus } from "@readalong/shared/domain";
 import { COST, RATE } from "@readalong/shared/limits";
 import { GENERATED_DOCUMENTS } from "./generated-documents";
 import { MOCK_IDENTITIES } from "./identities";
+import type { StoredJob } from "./stored-job";
 
 /**
  * Seed data, one set per mock identity. Chosen to make the states that are hard
@@ -342,5 +343,37 @@ export const seedDocuments = (userId: string): DocumentSummary[] => {
   return [...hand, ...structuredClone(GENERATED_DOCUMENTS)];
 };
 
-export const seedJobs = (userId: string): JobSummary[] =>
-  structuredClone(JOBS_BY_OWNER[userId] ?? []);
+/**
+ * The job fixtures, with the in-flight one anchored to the moment of seeding.
+ *
+ * `job_active_meditations` describes a running job, and a fixture cannot
+ * describe one honestly: written as a fixed `PROCESSING` with no simulation, it
+ * was running *forever*. That cost two real things — it permanently occupied
+ * one of the two concurrency slots, so a freshly seeded user's second
+ * generation was refused with "2 generations are already running" when they had
+ * started one; and it kept `isRunningJobStatus` true, so the dashboard's
+ * five-second poll never stopped, which is the exact condition D022's stop rule
+ * exists to prevent.
+ *
+ * Giving it a simulation starting at seed time makes it genuinely in flight on
+ * the first visit and lets it finish while being watched — which is also the
+ * more reviewable fixture, since a job that completes is the thing to look at.
+ */
+export const seedJobs = (
+  userId: string,
+  nowMs: number = Date.now(),
+): (JobSummary | StoredJob)[] =>
+  structuredClone(JOBS_BY_OWNER[userId] ?? []).map((job) =>
+    job.id === "job_active_meditations"
+      ? ({
+          ...job,
+          createdAt: new Date(nowMs).toISOString(),
+          updatedAt: new Date(nowMs).toISOString(),
+          snapshotHash: "0".repeat(64),
+          languageCode: "en-US",
+          perStageMicrodollars: Math.round(job.reservedMicrodollars / 2),
+          estimatedDurationMs: 2_148_000,
+          simulation: { createdAtMs: nowMs, scenario: "long-running" },
+        } satisfies StoredJob)
+      : job,
+  );

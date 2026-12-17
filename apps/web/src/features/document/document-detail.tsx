@@ -36,7 +36,9 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { JobRow } from "@/features/home/job-row";
 import { apiDelete, apiGet, apiPatch } from "@/lib/api-client";
 import { formatBytes, formatTimestamp } from "@/lib/format";
+import { GeneratePanel } from "./generate-panel";
 import { OutdatedNotice, VersionList } from "./version-list";
+import { readLastVoice } from "@/features/editor/voice-panel";
 
 /**
  * One document: its recordings, its text, and what has happened to it (D021).
@@ -245,7 +247,12 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="versions" className="mt-4">
+        <TabsContent value="versions" className="mt-4 space-y-4">
+          <GeneratePanel
+            documentId={documentId}
+            suggestedVoiceId={versions[0]?.voiceId ?? readLastVoice()}
+            languageCode={document.languageCodes[0] ?? null}
+          />
           <VersionList
             versions={versions}
             deletingId={deletingId}

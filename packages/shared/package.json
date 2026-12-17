@@ -9,7 +9,8 @@
     "./limits": "./src/limits/index.ts",
     "./text": "./src/text/index.ts",
     "./library": "./src/library/index.ts",
-    "./voices": "./src/voices/index.ts"
+    "./voices": "./src/voices/index.ts",
+    "./generation": "./src/generation/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

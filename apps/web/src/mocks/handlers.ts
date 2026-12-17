@@ -1,6 +1,7 @@
 import {
   apiErrorSchema,
   homeSummarySchema,
+  jobSummarySchema,
   jobListSchema,
   paginationQuerySchema,
   sessionSchema,
@@ -8,6 +9,9 @@ import {
   type ApiError,
   createDocumentRequestSchema,
   createDocumentResponseSchema,
+  createGenerationRequestSchema,
+  createGenerationResponseSchema,
+  retryStageRequestSchema,
   deletionResultSchema,
   documentDetailSchema,
   documentLibrarySchema,
@@ -19,11 +23,18 @@ import {
   voiceCatalogSchema,
 } from "@readalong/shared/contracts";
 import {
+  isRetryableStageState,
+  isRunningJobStatus,
   isTerminalJobStatus,
   type ApiErrorCode,
 } from "@readalong/shared/domain";
 import { queryDocuments } from "@readalong/shared/library";
-import { PAGINATION, TEXT } from "@readalong/shared/limits";
+import {
+  PAGINATION,
+  RATE,
+  TEXT,
+  formatMicrodollars,
+} from "@readalong/shared/limits";
 import {
   countCodePoints,
   countUtf8Bytes,
@@ -44,17 +55,28 @@ import {
 import { delay, http, HttpResponse } from "msw";
 import { MOCK_IDENTITIES, isMockIdentityKey } from "./identities";
 import {
+  isSimulated,
+  projectAnyJob,
+  projectStoredJob,
+  type StoredJob,
+} from "./stored-job";
+import {
   deleteText,
   listDocuments,
+  alignCurrentSnapshotHashes,
+  findReplay,
   listJobs,
+  recordReplay,
   listVersions,
   readText,
   readUsage,
   saveDocuments,
+  saveJobs,
   saveVersions,
   writeText,
 } from "./repository";
 import { activeIdentityKey } from "./session";
+import { estimateDurationMs } from "./versions";
 
 /**
  * MSW handlers for `/api/v1`. These are the only implementation of the API in
@@ -308,7 +330,13 @@ export const handlers = [
 
     const page = readPagination(new URL(request.url));
     if (!page.ok) return page.response;
-    const jobs = listJobs(auth.userId).sort(byUpdatedAtDesc);
+    // Projected on read. A stored job carries no stage states — they are
+    // derived from its creation time and the clock, so a job progresses whether
+    // or not anyone is watching it.
+    const nowMs = Date.now();
+    const jobs = listJobs(auth.userId)
+      .map((job) => projectAnyJob(job, nowMs))
+      .sort(byUpdatedAtDesc);
 
     return HttpResponse.json(
       jobListSchema.parse(paginate(jobs, page.offset, page.limit)),
@@ -328,8 +356,11 @@ export const handlers = [
     if (!auth.ok) return auth.response;
     await delay(LATENCY_MS);
 
+    const homeNowMs = Date.now();
     const documents = listDocuments(auth.userId).sort(byUpdatedAtDesc);
-    const jobs = listJobs(auth.userId).sort(byUpdatedAtDesc);
+    const jobs = listJobs(auth.userId)
+      .map((job) => projectAnyJob(job, homeNowMs))
+      .sort(byUpdatedAtDesc);
 
     return HttpResponse.json(
       homeSummarySchema.parse({
@@ -578,14 +609,9 @@ export const handlers = [
       return errorResponse("NOT_FOUND", "No such document.");
     }
 
-    const versions = listVersions(auth.userId)
-      .filter((version) => version.documentId === id)
-      .sort(
-        (a, b) =>
-          b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
-      );
-
+    const detailNowMs = Date.now();
     const activity = listJobs(auth.userId)
+      .map((job) => projectAnyJob(job, detailNowMs))
       .filter((job) => job.documentId === id)
       .sort(
         (a, b) =>
@@ -598,24 +624,25 @@ export const handlers = [
     const stored = readText(auth.userId, id);
     const currentText = stored ?? placeholderTextFor(document);
     const currentTextHash = await hashCanonicalText(currentText);
+    const versions = alignCurrentSnapshotHashes(
+      auth.userId,
+      id,
+      currentTextHash,
+    ).sort(
+      (a, b) =>
+        b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+    );
 
     return HttpResponse.json(
       documentDetailSchema.parse({
         document,
         currentText,
         currentTextHash,
-        // A CURRENT version's snapshot hash is made to equal the current text's
-        // hash. Phase 1 stores no snapshots, so `compatibility` is the
-        // authority and the hash is derived from it — the reverse of production,
-        // where the hash is the authority and compatibility is derived. Without
-        // this the response claimed an OUTDATED version's snapshot hashed to the
-        // current text, so anything comparing the two got the opposite answer
-        // from the flag beside it.
-        versions: versions.map((version) =>
-          version.compatibility === "CURRENT"
-            ? { ...version, snapshotHash: currentTextHash }
-            : version,
-        ),
+        // Aligned above rather than rewritten on the way out. The response
+        // used to substitute the real hash while leaving the stored record a
+        // fiction, so the cache check next door compared against a value no
+        // reader ever saw. See `alignCurrentSnapshotHashes`.
+        versions,
         activity,
       }),
     );
@@ -837,6 +864,364 @@ export const handlers = [
         releasedBytes,
         accountingRetained: true,
       }),
+    );
+  }),
+  /**
+   * Admit a generation, or refuse it.
+   *
+   * The order of the checks is the design, not an implementation detail
+   * (FEATURE_ARCHITECTURE.md §3). Each one that passes commits a little more,
+   * so the cheapest and most final refusals come first and nothing is reserved
+   * until everything has been agreed:
+   *
+   *  1. The document and voice exist, and the voice can read the language.
+   *  2. **A cache hit short-circuits everything else** — same owner, document,
+   *     snapshot and voice means the recording already exists, so no money is
+   *     spent and no concurrency slot is used. 200, not 202.
+   *  3. Concurrency, which is a "try again shortly", not a "no".
+   *  4. The daily job count.
+   *  5. The budget, last, because it is the only check whose refusal the user
+   *     cannot resolve by waiting.
+   *
+   * The reservation is taken only after all of them pass. Taking it earlier and
+   * releasing it on refusal would be the same thing on a happy path and a leak
+   * on every other.
+   */
+  http.post("/api/v1/generations", async ({ request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return errorResponse("VALIDATION_FAILED", "Body is not valid JSON.");
+    }
+
+    const parsed = createGenerationRequestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        "Expected a document and a voice.",
+      );
+    }
+
+    const { documentId, voiceId, scenario, refuse } = parsed.data;
+
+    /**
+     * Replay before anything else.
+     *
+     * A client that retried because the first response was lost must get the
+     * first answer back, not a second job holding a second reservation. This
+     * has to precede admission: re-running the checks on a replay could refuse
+     * a request that already succeeded, and a reservation already taken would
+     * be taken again.
+     */
+    const idempotencyKey = request.headers.get("idempotency-key");
+    if (idempotencyKey !== null) {
+      const replay = findReplay(auth.userId, idempotencyKey);
+      if (replay !== undefined) {
+        await delay(LATENCY_MS);
+        // Re-parsed, not trusted. The body came back out of local storage,
+        // where anything could have written it.
+        const replayed = createGenerationResponseSchema.safeParse(replay.body);
+        if (replayed.success) return HttpResponse.json(replayed.data);
+      }
+    }
+
+    const documents = listDocuments(auth.userId);
+    const document = documents.find((entry) => entry.id === documentId);
+    if (document === undefined) {
+      return errorResponse("NOT_FOUND", "No such document.");
+    }
+
+    const voice = findVoice(voiceId);
+    if (voice === undefined) {
+      return errorResponse("VALIDATION_FAILED", `No voice called ${voiceId}.`);
+    }
+
+    const text =
+      readText(auth.userId, documentId) ?? placeholderTextFor(document);
+    const normalized = normalizeText(text);
+    if (!normalized.ok || normalized.codePointCount === 0) {
+      return errorResponse(
+        "VALIDATION_FAILED",
+        "This document's text cannot be synthesized.",
+      );
+    }
+
+    // Development-only refusals, so every rejection path in USER_FLOWS §8 is
+    // reachable deliberately. Checked here rather than at the top so that a
+    // refused request has still been validated — a scenario that skipped
+    // validation would prove nothing about the real refusal.
+    if (refuse === "connection") {
+      return errorResponse(
+        "DEPENDENCY_UNAVAILABLE",
+        "The generation service cannot be reached. Nothing was started and nothing was reserved.",
+      );
+    }
+
+    const currentHash = await hashCanonicalText(normalized.text);
+    // Align before comparing — see `alignCurrentSnapshotHashes`. Seeded
+    // versions carry a stand-in hash, so a hash comparison against the stored
+    // value would never match and every seeded recording would be regenerated
+    // and charged for again.
+    const versions = alignCurrentSnapshotHashes(
+      auth.userId,
+      documentId,
+      currentHash,
+    );
+
+    // Cache hit. Scoped to owner, document, snapshot and voice — never across
+    // documents, per FEATURE_ARCHITECTURE.md §2.
+    const cached = versions.find(
+      (version) =>
+        version.documentId === documentId &&
+        version.voiceId === voiceId &&
+        // The hash, not `compatibility`. That flag is written when a version is
+        // created and nothing recomputes it when the text changes, so trusting
+        // it meant editing a document and regenerating returned a recording of
+        // the *old* text, reported as a cache hit. Serving the wrong audio is a
+        // worse failure than the double charge this check exists to prevent.
+        version.snapshotHash === currentHash &&
+        version.capability === "FULL" &&
+        !version.deleting,
+    );
+    if (cached !== undefined) {
+      await delay(LATENCY_MS);
+      const body = createGenerationResponseSchema.parse({
+        job: null,
+        cached: true,
+        existingVersionId: cached.id,
+        reservedMicrodollars: 0,
+      });
+      if (idempotencyKey !== null) {
+        recordReplay(auth.userId, { key: idempotencyKey, body });
+      }
+      return HttpResponse.json(body);
+    }
+
+    const nowMs = Date.now();
+    const stored = listJobs(auth.userId);
+    // `projectAnyJob`, not `projectStoredJob`: the seeded fixture jobs predate
+    // the simulator and describe their states directly.
+    const projected = stored.map((job) => projectAnyJob(job, nowMs));
+
+    /**
+     * Concurrency counts jobs that are *working*, which is not the same as jobs
+     * that are not finished.
+     *
+     * A job awaiting reconciliation is unresolved but is not occupying a worker
+     * — it is waiting for evidence about a call that has already been made.
+     * Counting it meant the two seeded fixtures (one in flight, one unresolved)
+     * filled both slots, and since an unresolved job never resolves on its own,
+     * nothing could ever be generated again. One ambiguous outcome would have
+     * disabled the product.
+     *
+     * Its **reservation** still stands — see `deriveUsage`. That is the control
+     * that matters for money; this one is about simultaneous work.
+     */
+    const active = projected.filter((job) => isRunningJobStatus(job.status));
+    if (
+      refuse !== "quota" &&
+      refuse !== "storage" &&
+      active.length >= RATE.concurrentJobsPerUser
+    ) {
+      return errorResponse(
+        "CONCURRENCY_EXCEEDED",
+        `${RATE.concurrentJobsPerUser} generations are already running. Wait for one to finish — this is a limit on at-once, not on today.`,
+      );
+    }
+
+    const today = new Date(nowMs).toISOString().slice(0, 10);
+    const startedToday = projected.filter((job) =>
+      job.createdAt.startsWith(today),
+    ).length;
+    if (refuse === undefined && startedToday >= RATE.jobsPerUserPerDay) {
+      return errorResponse(
+        "RATE_LIMITED",
+        `${RATE.jobsPerUserPerDay} generations have been started today, which is the daily limit.`,
+      );
+    }
+
+    const usage = readUsage(auth.userId);
+    const verdict = judgeEstimate(
+      normalized.codePointCount,
+      usage.synthesis.availableMicrodollars,
+    );
+
+    if (refuse === "storage") {
+      return errorResponse(
+        "STORAGE_EXCEEDED",
+        "There is not enough storage left for the audio this would produce. Delete a recording to free some.",
+      );
+    }
+
+    if (refuse === "quota" || !verdict.affordable) {
+      const shortfall = verdict.affordable ? 0 : verdict.shortfallMicrodollars;
+      return errorResponse(
+        verdict.affordable || verdict.reason === "QUOTA_EXCEEDED"
+          ? "QUOTA_EXCEEDED"
+          : "PAYLOAD_TOO_LARGE",
+        verdict.affordable || verdict.reason === "QUOTA_EXCEEDED"
+          ? `This needs ${formatMicrodollars(verdict.estimate.reservedMicrodollars)} and only ${formatMicrodollars(usage.synthesis.availableMicrodollars)} is left this month${shortfall > 0 ? `, short by ${formatMicrodollars(shortfall)}` : ""}.`
+          : "This document is too long for the provider to synthesize in one piece.",
+      );
+    }
+
+    await delay(LATENCY_MS);
+
+    // Everything has passed; now the reservation is taken and the job exists.
+    const createdAt = new Date(nowMs).toISOString();
+    const job: StoredJob = {
+      id: `job_${crypto.randomUUID().slice(0, 8)}`,
+      documentId,
+      documentTitle: document.title,
+      audioVersionId: null,
+      status: "QUEUED",
+      stages: [],
+      voiceId,
+      reservedMicrodollars: verdict.estimate.reservedMicrodollars,
+      // Two stages, so half each. Recorded now because the total grows with
+      // every retry and cannot be halved back later.
+      perStageMicrodollars: Math.round(
+        verdict.estimate.reservedMicrodollars / 2,
+      ),
+      estimatedDurationMs: estimateDurationMs(
+        verdict.estimate.billedCharacters,
+      ),
+      createdAt,
+      updatedAt: createdAt,
+      simulation: {
+        createdAtMs: nowMs,
+        scenario: scenario ?? "success",
+      },
+      snapshotHash: currentHash,
+      languageCode: voice.languageCode,
+    };
+
+    // Re-read rather than reusing `stored`, which was taken before the latency
+    // above. Two overlapping POSTs both held the same snapshot, and the second
+    // write dropped the first job while its reservation stayed counted nowhere.
+    saveJobs(auth.userId, [job, ...listJobs(auth.userId)]);
+
+    const body = createGenerationResponseSchema.parse({
+      job: projectStoredJob(job, nowMs),
+      cached: false,
+      existingVersionId: null,
+      reservedMicrodollars: job.reservedMicrodollars,
+    });
+    if (idempotencyKey !== null) {
+      recordReplay(auth.userId, { key: idempotencyKey, body });
+    }
+
+    return HttpResponse.json(
+      body,
+      // 202, per §3: accepted, not finished.
+      { status: 202 },
+    );
+  }),
+
+  /**
+   * Retry one stage.
+   *
+   * Only a confirmed failure. A stage whose outcome is unknown is refused here
+   * as well as hidden in the UI — a client that asked anyway must not be able
+   * to pay for the same synthesis twice, and the UI is not the authorization
+   * boundary.
+   */
+  http.post("/api/v1/jobs/:id/retry", async ({ params, request }) => {
+    const auth = authorize();
+    if (!auth.ok) return auth.response;
+
+    let payload: unknown;
+    try {
+      payload = await request.json();
+    } catch {
+      return errorResponse("VALIDATION_FAILED", "Body is not valid JSON.");
+    }
+
+    const parsed = retryStageRequestSchema.safeParse(payload);
+    if (!parsed.success) {
+      return errorResponse("VALIDATION_FAILED", "Expected a stage to retry.");
+    }
+
+    const nowMs = Date.now();
+    const stored = listJobs(auth.userId);
+    const index = stored.findIndex((job) => job.id === String(params.id));
+    if (index === -1) return errorResponse("NOT_FOUND", "No such job.");
+
+    const job = stored[index];
+    if (!isSimulated(job)) {
+      // Seeded fixture jobs describe fixed states and carry no simulation, so
+      // there is nothing to re-run. Their stage states already decide
+      // eligibility — the unresolved fixture is refused by the check below
+      // either way, which is the behaviour that matters.
+      return errorResponse(
+        "RETRY_NOT_ELIGIBLE",
+        "This job is a fixture and cannot be re-run.",
+      );
+    }
+    const projected = projectStoredJob(job, nowMs);
+    const stage = projected.stages.find(
+      (candidate: { type: string }) => candidate.type === parsed.data.stage,
+    );
+
+    if (stage === undefined) {
+      return errorResponse("NOT_FOUND", "No such stage on this job.");
+    }
+
+    if (!isRetryableStageState(stage.state)) {
+      return errorResponse(
+        "RETRY_NOT_ELIGIBLE",
+        stage.state === "NEEDS_RECONCILIATION"
+          ? "This stage's outcome is unknown. Retrying could pay for the same synthesis twice, so it cannot be retried until the outcome is established."
+          : `A stage can only be retried once it has definitely failed. This one is ${stage.state.toLowerCase()}.`,
+      );
+    }
+
+    // A retry reserves again. §4: "explicit confirmed-failed stage only,
+    // reserve again" — the first attempt's reservation settled against a
+    // failure and is not reusable.
+    const usage = readUsage(auth.userId);
+    // `perStageMicrodollars`, not half of `reservedMicrodollars` — the latter
+    // is the running total and already includes earlier retries.
+    const perStage =
+      job.perStageMicrodollars ?? Math.round(job.reservedMicrodollars / 2);
+    if (perStage > usage.synthesis.availableMicrodollars) {
+      return errorResponse(
+        "QUOTA_EXCEEDED",
+        `Retrying needs ${formatMicrodollars(perStage)} and only ${formatMicrodollars(usage.synthesis.availableMicrodollars)} is left this month.`,
+      );
+    }
+
+    await delay(LATENCY_MS);
+
+    const updated: StoredJob = {
+      ...job,
+      reservedMicrodollars: job.reservedMicrodollars + perStage,
+      simulation: {
+        ...job.simulation,
+        overrides: {
+          ...job.simulation.overrides,
+          [parsed.data.stage]: {
+            restartedAtMs: nowMs - job.simulation.createdAtMs,
+            attempt: stage.attempt + 1,
+          },
+        },
+      },
+    };
+
+    // Same reason as the create path: `stored` and `index` predate the latency,
+    // so writing the whole array back would clobber anything created meanwhile.
+    const current = listJobs(auth.userId);
+    const at = current.findIndex((candidate) => candidate.id === updated.id);
+    if (at === -1) return errorResponse("NOT_FOUND", "No such job.");
+    current[at] = updated;
+    saveJobs(auth.userId, current);
+
+    return HttpResponse.json(
+      jobSummarySchema.parse(projectStoredJob(updated, nowMs)),
     );
   }),
 ];

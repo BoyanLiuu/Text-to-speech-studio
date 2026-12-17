@@ -67,6 +67,22 @@ export const isTerminalJobStatus = (status: JobStatus): boolean =>
   status === "CANCELLED";
 
 /**
+ * Whether work is still expected to happen on its own.
+ *
+ * Deliberately narrower than "not terminal": `NEEDS_RECONCILIATION` is neither,
+ * and conflating the two gets both callers wrong. It is not *running*, so the
+ * dashboard must not count it among what is in flight or show it twice; and
+ * nothing the client does advances it, so polling for it is a dashboard that
+ * never stops costing something to leave open. Reconciliation is a server
+ * concern, and its result arrives on the next deliberate read.
+ *
+ * The admission check counts concurrency the same way, so client and server
+ * agree on what "in flight" means.
+ */
+export const isRunningJobStatus = (status: JobStatus): boolean =>
+  status === "QUEUED" || status === "PROCESSING";
+
+/**
  * What a generated version can actually do, derived from which assets validated.
  * The reader and the export panel both branch on this rather than on job status.
  */

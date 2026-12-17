@@ -20,8 +20,22 @@ import type {
 /** 8 kB per audio second; see `BYTES_PER_AUDIO_SECOND` in `fixtures.ts`. */
 const BYTES_PER_AUDIO_SECOND = 8 * 1024;
 
-const sizeOf = (durationMs: number | null): number =>
+export const sizeOf = (durationMs: number | null): number =>
   Math.round(((durationMs ?? 0) / 1000) * BYTES_PER_AUDIO_SECOND);
+
+/**
+ * Speaking rate, for turning a character count into a plausible duration.
+ *
+ * A stand-in with no authority: real durations come from the provider, which is
+ * why `AudioVersion.durationMs` is nullable in the first place. It exists so a
+ * recording the mock produces occupies a believable number of bytes rather than
+ * zero — a generated recording that claimed no storage would make the usage
+ * page disagree with the library, which is the class of bug §4 is about.
+ */
+const BILLED_CHARACTERS_PER_SECOND = 15;
+
+export const estimateDurationMs = (billedCharacters: number): number =>
+  Math.round((billedCharacters / BILLED_CHARACTERS_PER_SECOND) * 1000);
 
 /**
  * A deterministic stand-in for a SHA-256, so fixtures carry a hash-shaped value
