@@ -35,6 +35,7 @@ import {
   resumePosition,
   writeProgress,
 } from "./reading-progress";
+import { ExportPanel } from "@/features/export/export-panel";
 import { supportsHighlights } from "./highlight-painter";
 import { ReaderDocument } from "./reader-document";
 import { ReaderPlayer, formatClock } from "./reader-player";
@@ -259,6 +260,27 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
       if (index >= 0) seekToMarkIndex(index);
     },
     [marks, seekToMarkIndex],
+  );
+
+  /**
+   * The sentences, sliced out of the snapshot by the compiled marks.
+   *
+   * Taken from the text rather than from the marks' own `value`, because the
+   * indices are what everything else in the reader uses and a subtitle that
+   * disagrees with the highlight would be the two halves drifting apart. The
+   * marks were already checked against the text when they compiled.
+   */
+  const sentenceTexts = useMemo(
+    () =>
+      marks === null
+        ? []
+        : Array.from({ length: marks.sentence.count }, (_unused, index) =>
+            snapshotText.slice(
+              marks.sentence.startIndex[index],
+              marks.sentence.endIndex[index],
+            ),
+          ),
+    [marks, snapshotText],
   );
 
   /**
@@ -492,6 +514,25 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
         onSeekToOffset={handleSeekToOffset}
         fontScale={fontScale}
         serif={serif}
+      />
+
+      <ExportPanel
+        title={data.documentTitle}
+        languageCode={data.version.languageCode}
+        voiceId={data.version.voiceId}
+        synthetic={data.synthetic}
+        snapshotText={snapshotText}
+        audioUrl={data.audioUrl}
+        marksUrl={data.marksUrl}
+        marks={marks}
+        sentenceTexts={sentenceTexts}
+        // The asset's own duration, not the media element's. The element's is 0
+        // until `loadedmetadata` and stays 0 when decoding fails, which refused
+        // both subtitle formats for "the recording's length is not known" while
+        // the API had already returned it — and recorded the browser's rounded
+        // figure in the manifest when it did load.
+        durationMs={data.durationMs ?? state.durationMs}
+        assetBytes={data.version.sizeBytes}
       />
 
       <ReaderSettings

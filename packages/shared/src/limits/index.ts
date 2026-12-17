@@ -66,6 +66,23 @@ export const POLLING = {
   searchDebounceMs: 300,
 } as const;
 
+/**
+ * Export ceilings, from FEATURE_ARCHITECTURE.md §6's "proposed warning 50 MB,
+ * max ZIP source 100 MB".
+ *
+ * Source bytes, not output bytes. §6 notes that "output + scratch memory can
+ * exceed inputs" — an archive is built by holding every entry and then the
+ * finished zip, so the peak is roughly twice what went in, and a phone is where
+ * that bites. These are the inputs because the inputs are what can be checked
+ * before committing the memory.
+ */
+export const EXPORT_LIMITS = {
+  /** Above this the UI warns before starting, and still lets it run. */
+  warnBytes: 50 * 1024 * 1024,
+  /** Above this an export is refused rather than attempted. */
+  maxSourceBytes: 100 * 1024 * 1024,
+} as const;
+
 export const PAGINATION = {
   defaultPageSize: 20,
   maxPageSize: 100,
