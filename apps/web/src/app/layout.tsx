@@ -6,8 +6,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "ReadAlong Studio",
-    template: "%s · ReadAlong Studio",
+    default: "Text To Speech Studio",
+    template: "%s · Text To Speech Studio",
   },
   description:
     "Turn text into speech and read along with it — word and sentence highlighting, click any word to seek.",

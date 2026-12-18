@@ -21,10 +21,21 @@ const highlighted = (page: Page, name: string) =>
     return ranges.length === 0 ? null : ranges[0].toString();
   }, name);
 
-test("a stranger can reach a demo from the front page", async ({ page }) => {
+test("the front page opens a demo in one click", async ({ page }) => {
+  // Straight to the reader, not to a list of one. The gallery is still reachable
+  // from the demo itself, which is the direction that makes sense once there is
+  // more than one.
   await page.goto("/");
-  await page.getByRole("link", { name: /demo/i }).first().click();
+  await page.getByRole("link", { name: "Try a demo" }).click();
 
+  await expect(
+    page.getByRole("heading", { name: "Reading Along", level: 1 }),
+  ).toBeVisible();
+  await expect(page).toHaveURL(/\/demo\/reading-along/);
+});
+
+test("the gallery is still reachable and lists the demos", async ({ page }) => {
+  await page.goto("/demo");
   await expect(
     page.getByRole("heading", { name: "Demos", level: 1 }),
   ).toBeVisible();

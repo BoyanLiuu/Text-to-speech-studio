@@ -36,7 +36,9 @@ export const MockSignIn = () => {
       <div className="space-y-2">
         <div className="flex items-center gap-2">
           <AudioLines className="size-5" aria-hidden />
-          <span className="font-semibold tracking-tight">ReadAlong Studio</span>
+          <span className="font-semibold tracking-tight">
+            Text To Speech Studio
+          </span>
         </div>
         <h1 className="text-xl font-semibold tracking-tight">Sign in</h1>
         <p className="text-muted-foreground text-sm">

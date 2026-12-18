@@ -25,7 +25,9 @@ export default function DemoGalleryPage() {
       <header className="space-y-3">
         <Link href="/" className="flex items-center gap-2 hover:underline">
           <AudioLines className="size-5" aria-hidden />
-          <span className="font-semibold tracking-tight">ReadAlong Studio</span>
+          <span className="font-semibold tracking-tight">
+            Text To Speech Studio
+          </span>
         </Link>
         <h1 className="text-2xl font-semibold tracking-tight">Demos</h1>
         <p className="text-muted-foreground text-sm">

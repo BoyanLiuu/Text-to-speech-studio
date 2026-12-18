@@ -77,10 +77,10 @@ const MockApiGate = ({ children }: { children: ReactNode }) => {
                 This build has no backend
               </h1>
               <p className="text-muted-foreground">
-                Nothing is broken. ReadAlong Studio is at phase 1, where the
-                whole application runs against a mock API, and this build was
-                compiled without it — so there is no data, and no way to sign
-                in.
+                Nothing is broken. Text To Speech Studio is at phase 1, where
+                the whole application runs against a mock API, and this build
+                was compiled without it — so there is no data, and no way to
+                sign in.
               </p>
               <p className="text-muted-foreground">
                 That is deliberate: the mock sign-in grants an allowlisted

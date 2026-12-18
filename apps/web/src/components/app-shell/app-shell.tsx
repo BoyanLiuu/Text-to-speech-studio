@@ -75,7 +75,7 @@ const Wordmark = ({ onNavigate }: { onNavigate?: () => void }) => (
     className="flex items-center gap-2 font-semibold tracking-tight"
   >
     <AudioLines className="size-5" aria-hidden />
-    ReadAlong Studio
+    Text To Speech Studio
   </Link>
 );
 
