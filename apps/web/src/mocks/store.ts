@@ -329,3 +329,139 @@ export const countStoredKeys = (userId?: string): number => {
     progressKeys(userId).length
   );
 };
+
+/* --------------------------------------------------- targeted local resets */
+
+/**
+ * What this device is holding, by family.
+ *
+ * The settings screen needs to say what a reset would take before offering it.
+ * Counting is deliberately per family rather than one total: FEATURE_ARCHITECTURE
+ * §7 requires local progress, drafts and preferences to be resettable
+ * *independently of cloud content*, and a single number cannot support three
+ * separate offers.
+ */
+export type LocalDataSummary = {
+  /**
+   * Documents, recordings and jobs — counted as *records*, not as keys.
+   *
+   * It used to count keys, and the repository stores one key per collection: a
+   * reader with one document and a reader with fifty both saw about six, under a
+   * hint reading "documents, recordings and jobs". The internal `seeded`
+   * sentinel and the idempotency replays were in that figure too. On a screen
+   * whose whole purpose is an honest inventory, that number said something
+   * untrue.
+   */
+  readonly records: number;
+  /** Whether an editor draft is being held for this account. */
+  readonly hasDraft: boolean;
+  /** Reading positions, which outlive a record-version bump. */
+  readonly progressKeys: number;
+  /** Device preferences, which are not scoped by account at all. */
+  readonly preferenceKeys: number;
+  /**
+   * True when storage refused and this page is running on memory.
+   *
+   * Surfaced because a reader told their data is persisting, on the one device
+   * where it is not, has been actively misled.
+   */
+  readonly usingMemory: boolean;
+};
+
+const keysWithPrefix = (prefix: string): string[] => {
+  const keys = new Set<string>();
+  try {
+    const store = localStore();
+    if (store.state === "ok") {
+      for (let index = 0; index < store.store.length; index += 1) {
+        const key = store.store.key(index);
+        if (key !== null && key.startsWith(prefix)) keys.add(key);
+      }
+    }
+  } catch {
+    /* storage went away mid-scan; whatever was collected still counts */
+  }
+  memory.forEach((_value, key) => {
+    if (key.startsWith(prefix)) keys.add(key);
+  });
+  return [...keys];
+};
+
+/** The collections a reader would recognize as their own content. */
+const COUNTED_COLLECTIONS = ["documents", "versions", "jobs"] as const;
+
+export const summarizeLocalData = (userId: string): LocalDataSummary => {
+  const recordPrefix = `${KEY_PREFIX}:${STORE_VERSION}:${userId}:`;
+  const keys = keysWithPrefix(recordPrefix);
+
+  // Summed from the arrays, not from the keys. `texts`, `replays` and the
+  // `seeded` sentinel are deliberately not counted: they are bookkeeping, and a
+  // reader asked to decide what to reset should not be shown them as content.
+  const records = COUNTED_COLLECTIONS.reduce(
+    (total, collection) =>
+      total + readCollection<unknown>(userId, collection, []).length,
+    0,
+  );
+
+  return {
+    records,
+    hasDraft: keys.some((key) => key.endsWith(":editor-draft")),
+    progressKeys: keysWithPrefix(`${PROGRESS_PREFIX}${userId}:`).length,
+    preferenceKeys: keysWithPrefix(PREFERENCE_PREFIX).length,
+    usingMemory: usingMemory || !storageAcceptsWrites(),
+  };
+};
+
+/**
+ * Whether `localStorage` will actually take a write, asked directly.
+ *
+ * `usingMemory` only becomes true once `store.ts` itself has been refused, and
+ * two things bypass it entirely: `use-preference` keeps its own fallback map,
+ * and the editor draft writes `localStorage` directly. So on a blocked-storage
+ * device the warning could stay hidden while preferences and drafts were
+ * quietly not persisting — the exact misleading this screen exists to prevent.
+ *
+ * A probe rather than a flag, because the honest question is about the device,
+ * not about which module happened to be refused first.
+ */
+const storageAcceptsWrites = (): boolean => {
+  const result = localStore();
+  if (result.state !== "ok") return false;
+  const probe = `${KEY_PREFIX}:probe`;
+  try {
+    result.store.setItem(probe, "1");
+    result.store.removeItem(probe);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Forget one account's reading positions, and nothing else. */
+export const clearProgress = (userId: string): number => {
+  const keys = keysWithPrefix(`${PROGRESS_PREFIX}${userId}:`);
+  keys.forEach(removeRaw);
+  return keys.length;
+};
+
+/** Forget this account's editor draft, leaving every document alone. */
+export const clearDraft = (userId: string): number => {
+  const keys = keysWithPrefix(
+    `${KEY_PREFIX}:${STORE_VERSION}:${userId}:`,
+  ).filter((key) => key.endsWith(":editor-draft"));
+  keys.forEach(removeRaw);
+  return keys.length;
+};
+
+/**
+ * Forget every device preference.
+ *
+ * Not scoped by account, because preferences are not: they describe the screen
+ * and the eyes in front of it, so clearing them from one account's settings
+ * clears them for every identity on this device. The screen says so.
+ */
+export const clearPreferences = (): number => {
+  const keys = keysWithPrefix(PREFERENCE_PREFIX);
+  keys.forEach(removeRaw);
+  return keys.length;
+};

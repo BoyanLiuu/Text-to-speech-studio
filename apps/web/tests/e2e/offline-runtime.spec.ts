@@ -27,7 +27,7 @@ const ROUTES = [
   "/",
   "/sign-in",
   "/demo",
-  "/demo/demo-sample",
+  "/demo/reading-along",
   "/app",
   "/app/new",
   "/app/library",

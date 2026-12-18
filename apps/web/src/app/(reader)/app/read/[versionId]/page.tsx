@@ -10,5 +10,5 @@ export default async function ReaderPage({
 }) {
   const { versionId } = await params;
 
-  return <ReaderView versionId={versionId} />;
+  return <ReaderView source={{ kind: "api", versionId }} />;
 }

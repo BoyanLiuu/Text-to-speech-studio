@@ -105,7 +105,81 @@ const UNAVAILABLE_COPY: Record<
   },
 };
 
-export const ReaderView = ({ versionId }: { versionId: string }) => {
+/**
+ * Where the reader's bundle comes from.
+ *
+ * The private workspace asks the API; the public demo reads committed files. One
+ * query either way, so there is no conditional hook and no second copy of this
+ * screen — the alternative was extracting a 700-line shell for two containers to
+ * share, which would have made the demo a different code path from the thing it
+ * is demonstrating.
+ */
+export type ReaderSource =
+  | { readonly kind: "api"; readonly versionId: string }
+  | { readonly kind: "static"; readonly demoId: string };
+
+/**
+ * Build a bundle from the committed fixture files.
+ *
+ * No API, no identity, no service worker. D025 keeps every public surface off
+ * the generation path, and this is what that means in practice: the demo reads
+ * `public/fixtures/<id>/` directly and would work on a static host.
+ */
+const fetchStaticBundle = async (
+  demoId: string,
+  signal: AbortSignal,
+): Promise<ReaderBundle> => {
+  const base = `/fixtures/${demoId}`;
+  const [manifestResponse, textResponse] = await Promise.all([
+    fetch(`${base}/manifest.json`, { signal }),
+    fetch(`${base}/text.txt`, { signal }),
+  ]);
+  if (!manifestResponse.ok || !textResponse.ok) {
+    throw new Error("That demo could not be found.");
+  }
+
+  const manifest = (await manifestResponse.json()) as {
+    title: string;
+    languageCode: string;
+    voice: string;
+    durationMs: number;
+    synthetic: boolean;
+  };
+  const snapshotText = await textResponse.text();
+
+  return readerBundleSchema.parse({
+    version: {
+      id: `demo_${demoId}`,
+      documentId: `demo_${demoId}`,
+      snapshotId: `demo_${demoId}`,
+      // The demo needs no real hash: nothing here compares snapshots, because
+      // there is one text and one recording and they shipped together.
+      snapshotHash: "0".repeat(64),
+      capability: "FULL",
+      compatibility: "CURRENT",
+      voiceId: manifest.voice,
+      languageCode: manifest.languageCode,
+      durationMs: manifest.durationMs,
+      sizeBytes: 0,
+      deleting: false,
+      createdAt: new Date(0).toISOString(),
+    },
+    documentId: `demo_${demoId}`,
+    documentTitle: manifest.title,
+    snapshotText,
+    snapshotHash: "0".repeat(64),
+    snapshotIsExact: true,
+    audioUrl: `${base}/audio.m4a`,
+    marksUrl: `${base}/marks.jsonl`,
+    unavailable: null,
+    durationMs: manifest.durationMs,
+    synthetic: manifest.synthetic,
+  });
+};
+
+export const ReaderView = ({ source }: { source: ReaderSource }) => {
+  const versionId =
+    source.kind === "api" ? source.versionId : `demo_${source.demoId}`;
   /**
    * Reading preferences, persisted per device.
    *
@@ -114,7 +188,18 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
    * of it, not the person logged in. §5 lists font 14–28 with 18 the default,
    * a serif choice, three measures, and separate word and sentence toggles.
    */
-  const userId = currentUserId();
+  /**
+   * The owner whose reading position this screen may touch — null on the demo.
+   *
+   * Not simply `currentUserId()`. The public reader reuses this component, and
+   * `currentUserId` reads the session regardless of where the bundle came from:
+   * a visitor who also had a workspace session in the same browser had
+   * `readalong:progress:<user>:demo_reading-along` written for them, which then
+   * appeared in the settings inventory as a recording with a saved position
+   * while no such recording existed in their library. D025 keeps identity off
+   * the public surface, and this is where that is enforced.
+   */
+  const userId = source.kind === "api" ? currentUserId() : null;
   /**
    * The saved position **as it was when this screen opened**.
    *
@@ -176,11 +261,15 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
   );
 
   const bundle = useQuery<ReaderBundle>({
-    queryKey: ["reader", versionId],
+    queryKey: ["reader", source.kind, versionId],
     queryFn: ({ signal }) =>
-      apiGet(`/api/v1/audio-versions/${versionId}/reader`, readerBundleSchema, {
-        signal,
-      }),
+      source.kind === "api"
+        ? apiGet(
+            `/api/v1/audio-versions/${source.versionId}/reader`,
+            readerBundleSchema,
+            { signal },
+          )
+        : fetchStaticBundle(source.demoId, signal),
   });
 
   /**
@@ -363,11 +452,24 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
       <div className="mx-auto max-w-3xl space-y-3">
         <h1 className="text-xl font-semibold">Reader</h1>
         <p className="text-muted-foreground text-sm">
-          This recording could not be opened.
+          {source.kind === "api"
+            ? "This recording could not be opened."
+            : "This demo's files could not be loaded. They ship with the site, so this is usually a connection that dropped partway."}
         </p>
-        <Button size="sm" variant="outline" asChild>
-          <Link href="/app/library">Back to library</Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {/* A retry, because the demo's query does not retry on its own —
+              nothing it reads ever changes, so an automatic retry would be
+              wrong, and leaving a visitor with no recovery but a manual reload
+              would be worse. */}
+          <Button size="sm" onClick={() => void bundle.refetch()}>
+            Try again
+          </Button>
+          <Button size="sm" variant="outline" asChild>
+            <Link href={source.kind === "api" ? "/app/library" : "/demo"}>
+              {source.kind === "api" ? "Back to library" : "All demos"}
+            </Link>
+          </Button>
+        </div>
       </div>
     );
   }
@@ -411,11 +513,19 @@ export const ReaderView = ({ versionId }: { versionId: string }) => {
           {data.version.voiceId} · {paragraphs.length} paragraphs
           {marks === null ? null : ` · ${marks.word.count} words timed`}
         </p>
-        <Button size="sm" variant="outline" asChild>
-          <Link href={`/app/documents/${data.documentId}`}>
-            Back to the document
-          </Link>
-        </Button>
+        {source.kind === "api" ? (
+          <Button size="sm" variant="outline" asChild>
+            <Link href={`/app/documents/${data.documentId}`}>
+              Back to the document
+            </Link>
+          </Button>
+        ) : (
+          // The demo has no document behind it, and a visitor who is not signed
+          // in would land on the access gate for an id no account holds.
+          <Button size="sm" variant="outline" asChild>
+            <Link href="/demo">All demos</Link>
+          </Button>
+        )}
       </header>
 
       {data.synthetic ? (
