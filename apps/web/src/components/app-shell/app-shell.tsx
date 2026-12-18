@@ -22,7 +22,7 @@ import { PRIMARY_NAV, isNavItemActive } from "./navigation";
  * below it. D016 and D027 — one layout, CSS-first, feature parity rather than a
  * reduced mobile build.
  *
- * The reader at `/app/read/[versionId]` deliberately does NOT use this shell.
+ * The reader at `/read/[versionId]` deliberately does NOT use this shell.
  * It is a separate layout with no sidebar, because reading is the one task the
  * navigation competes with.
  */
@@ -70,7 +70,7 @@ const NavLinks = ({
 
 const Wordmark = ({ onNavigate }: { onNavigate?: () => void }) => (
   <Link
-    href="/app"
+    href="/home"
     onClick={onNavigate}
     className="flex items-center gap-2 font-semibold tracking-tight"
   >

@@ -296,7 +296,7 @@ export const OrphanNotice = ({ stage }: { stage: JobStage }) => (
 export const JobsEmptyHint = () => (
   <p className="text-muted-foreground text-sm">
     Generations appear here.{" "}
-    <Link href="/app/new" className="underline underline-offset-4">
+    <Link href="/new" className="underline underline-offset-4">
       Start one
     </Link>
     .

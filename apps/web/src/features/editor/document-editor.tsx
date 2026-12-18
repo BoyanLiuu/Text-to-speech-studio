@@ -247,7 +247,7 @@ export const DocumentEditor = () => {
       savedRef.current = true;
       if (userId !== null) clearDraft(userId);
       void queryClient.invalidateQueries();
-      router.push(`/app/documents/${response.document.id}`);
+      router.push(`/documents/${response.document.id}`);
     },
   });
 

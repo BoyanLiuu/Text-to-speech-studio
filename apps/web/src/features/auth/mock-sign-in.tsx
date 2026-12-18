@@ -28,7 +28,7 @@ export const MockSignIn = () => {
 
   const chooseIdentity = (key: MockIdentityKey) => {
     signIn(key);
-    router.push("/app");
+    router.push("/home");
   };
 
   return (

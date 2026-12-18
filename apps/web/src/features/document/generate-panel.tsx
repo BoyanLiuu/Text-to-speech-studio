@@ -189,7 +189,7 @@ export const GeneratePanel = ({
               It is running now. You can leave this page — it carries on without
               you.
             </p>
-            <Button size="sm" onClick={() => router.push("/app/jobs")}>
+            <Button size="sm" onClick={() => router.push("/jobs")}>
               Watch it
             </Button>
           </AlertDescription>

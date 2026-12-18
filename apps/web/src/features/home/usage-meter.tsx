@@ -105,10 +105,7 @@ export const UsageMeter = ({ usage }: { usage: UsageSummary }) => {
           </div>
         </dl>
 
-        <Link
-          href="/app/usage"
-          className="text-xs underline underline-offset-4"
-        >
+        <Link href="/usage" className="text-xs underline underline-offset-4">
           Breakdown and cleanup
         </Link>
       </CardContent>

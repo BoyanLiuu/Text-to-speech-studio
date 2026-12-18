@@ -24,7 +24,7 @@ const signIn = (page: Page) =>
 
 const openReader = async (page: Page) => {
   await signIn(page);
-  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await page.goto(`/read/${FIXTURE_VERSION}`);
   await expect(page.getByText(/181 words timed/)).toBeVisible();
   // The duration gates the subtitle exports, so wait for it rather than racing.
   await expect(page.getByText("1:34")).toBeVisible();
@@ -242,7 +242,7 @@ test("a recording with no assets offers only its text, and says why", async ({
   // them: "why can I not export subtitles" is a question a missing button does
   // not answer.
   await signIn(page);
-  await page.goto("/app/read/ver_spanish_lucia");
+  await page.goto("/read/ver_spanish_lucia");
   await expect(page.getByText("This recording was simulated")).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Text" })).toBeEnabled();

@@ -35,21 +35,6 @@ const CHANGE_EVENT = "readalong:preference-change";
  */
 const fallback = new Map<string, string>();
 
-/**
- * Drop the in-memory copies, for the settings reset.
- *
- * Without this a reset on a blocked-storage device removed nothing a reader
- * could see: the values are served from this map, so they stayed in effect and
- * the control looked broken. `store.ts` cannot reach in here, which is why the
- * reset calls it rather than inferring it.
- */
-export const clearPreferenceFallback = (): number => {
-  const removed = fallback.size;
-  fallback.clear();
-  if (removed > 0) window.dispatchEvent(new Event(CHANGE_EVENT));
-  return removed;
-};
-
 const read = (key: string): string | null => {
   try {
     const stored = window.localStorage.getItem(key);

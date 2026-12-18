@@ -75,8 +75,10 @@ export const IdentityMenu = () => {
             size="sm"
             className="w-full justify-start"
             onClick={() => {
-              // Every account, not just this one — this is the scenario reset,
-              // distinct from the per-account reset the settings screen offers.
+              // Every account, not just this one. This is the only reset in the
+              // product: the settings screen that offered per-family resets was
+              // removed, because four of its five sections were an inventory of
+              // storage keys rather than anything a reader needed.
               resetStore();
               window.location.reload();
             }}

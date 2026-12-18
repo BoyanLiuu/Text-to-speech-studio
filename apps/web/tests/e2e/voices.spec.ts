@@ -29,7 +29,7 @@ const openEditor = async (page: Page) => {
     },
     [SESSION_KEY, "boyan"] as const,
   );
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await expect(
     page.getByRole("heading", { name: "New reading", level: 1 }),
   ).toBeVisible();
@@ -71,7 +71,7 @@ test("a remembered voice missing from the catalog asks for a new choice", async 
     [SESSION_KEY, "boyan", "readalong:pref:last-voice"] as const,
   );
 
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await page.getByLabel("Text").fill("Some text to price.");
 
   await expect(

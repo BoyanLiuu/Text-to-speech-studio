@@ -127,7 +127,7 @@ export const VersionList = ({
                 asChild={playable && !pending}
               >
                 {playable && !pending ? (
-                  <Link href={`/app/read/${version.id}`}>
+                  <Link href={`/read/${version.id}`}>
                     <Headphones aria-hidden />
                     Read along
                   </Link>

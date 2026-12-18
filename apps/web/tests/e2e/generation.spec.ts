@@ -59,7 +59,7 @@ const clearJobs = async (page: Page) => {
 /** Start from a document with no recording, so nothing is a cache hit. */
 const openUntouched = async (page: Page) => {
   await signIn(page);
-  await page.goto("/app/documents/doc_untitled_draft");
+  await page.goto("/documents/doc_untitled_draft");
   await clearJobs(page);
   await expect(page.getByText("Generate a recording")).toBeVisible();
 };
@@ -94,8 +94,8 @@ test("a running job survives navigating away and back", async ({ page }) => {
   await openUntouched(page);
   await generate(page, "long-running");
 
-  await page.goto("/app/library");
-  await page.goto("/app/jobs");
+  await page.goto("/library");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -110,7 +110,7 @@ test("a successful generation finishes without being watched", async ({
   await openUntouched(page);
   await generate(page, "success");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -128,7 +128,7 @@ test("a partial failure keeps the stage that worked and retries only the other",
   await openUntouched(page);
   await generate(page, "partial-failure");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -151,7 +151,7 @@ test("an unknown outcome offers no retry, and says why", async ({ page }) => {
   await openUntouched(page);
   await generate(page, "ambiguous-outcome");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -182,7 +182,7 @@ test("the server refuses a retry of an unknown outcome even if asked directly", 
   // not be able to pay for the same synthesis twice.
   await openUntouched(page);
   await generate(page, "ambiguous-outcome");
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -213,7 +213,7 @@ test("a confirmed failure can be retried and then succeeds", async ({
   await openUntouched(page);
   await generate(page, "confirmed-failure");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -243,7 +243,7 @@ test("polling stops once nothing is running", async ({ page }) => {
     if (request.url().includes("/api/v1/jobs?")) polls.push(request.url());
   });
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
@@ -267,7 +267,7 @@ test("asking twice for the same recording is a cache hit, not a second charge", 
   // Same owner, document, snapshot and voice. FEATURE_ARCHITECTURE §2 reuses
   // the validated assets and charges nothing.
   await signIn(page);
-  await page.goto("/app/documents/doc_spanish_news");
+  await page.goto("/documents/doc_spanish_news");
   await clearJobs(page);
 
   await page.getByRole("button", { name: "Generate", exact: true }).click();
@@ -360,7 +360,7 @@ test("a finished generation stops being money that is reserved", async ({
   await openUntouched(page);
   await generate(page, "success");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(page.getByText("Nothing is running.")).toBeVisible({
     timeout: 20_000,
   });
@@ -386,12 +386,12 @@ test("a recording the app generated is itself a cache hit next time", async ({
   await openUntouched(page);
   await generate(page, "success");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(page.getByText("Nothing is running.")).toBeVisible({
     timeout: 20_000,
   });
 
-  await page.goto("/app/documents/doc_untitled_draft");
+  await page.goto("/documents/doc_untitled_draft");
   await expect(page.getByText("Generate a recording")).toBeVisible();
   await page.getByRole("button", { name: "Generate", exact: true }).click();
 
@@ -408,7 +408,7 @@ test("retrying the same stage twice costs the same both times", async ({
   await openUntouched(page);
   await generate(page, "confirmed-failure");
 
-  await page.goto("/app/jobs");
+  await page.goto("/jobs");
   await expect(page.getByText("Failed").first()).toBeVisible({
     timeout: 20_000,
   });

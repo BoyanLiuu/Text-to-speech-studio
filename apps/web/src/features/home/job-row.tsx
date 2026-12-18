@@ -53,7 +53,7 @@ export const JobRow = ({ job }: { job: JobSummary }) => (
   <div className="flex items-start justify-between gap-4">
     <div className="min-w-0 space-y-1">
       <Link
-        href={`/app/jobs?job=${job.id}`}
+        href={`/jobs?job=${job.id}`}
         className="block truncate text-sm font-medium underline-offset-4 hover:underline"
       >
         {job.documentTitle}

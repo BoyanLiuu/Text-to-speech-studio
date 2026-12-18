@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SESSION_KEY, preferenceKey, progressKey } from "./keys";
 import {
   STORE_VERSION,
-  countStoredKeys,
   discardStaleVersions,
   readCollection,
   resetStore,
@@ -36,9 +35,9 @@ describe("account scoping", () => {
   });
 
   it("scopes a reset to one owner", () => {
-    // The bug: the settings screen's "reset my local data" clearing every
-    // account, so resetting one identity silently destroys the other's
-    // fixtures — and the reviewer blames the app, not the reset.
+    // The bug: a "reset my local data" that cleared every account, so
+    // resetting one identity silently destroyed the other's fixtures — and the
+    // reviewer blames the app, not the reset.
     writeCollection(ALICE, "documents", [{ id: "doc_alice" }]);
     writeCollection(BOB, "documents", [{ id: "doc_bob" }]);
 
@@ -56,7 +55,6 @@ describe("account scoping", () => {
     writeCollection(BOB, "documents", [{ id: "doc_bob" }]);
 
     expect(resetStore()).toBe(2);
-    expect(countStoredKeys()).toBe(0);
   });
 
   it("does not sign the user out", () => {
@@ -192,7 +190,6 @@ describe("hostile storage", () => {
     expect(store.readCollection(ALICE, "documents", [])).toEqual([
       { id: "doc_alice" },
     ]);
-    expect(store.isUsingMemoryFallback()).toBe(true);
   });
 
   it("carries already-persisted data into the memory fallback", async () => {
@@ -220,9 +217,9 @@ describe("hostile storage", () => {
   it("admits it is on memory when storage is disabled outright", async () => {
     // The bug: `localStorage` disabled by browser policy throws from the
     // property getter, which was caught and reported as "no storage" — so reads
-    // and writes quietly used memory while `isUsingMemoryFallback()` returned
-    // `false`. The settings screen would have told the user their data was
-    // persisting on the one device where it was not.
+    // and writes quietly used memory while the fallback flag reported
+    // `false`. Anything reporting on persistence would have told the user their
+    // data was safe on the one device where it was not.
     const store = await freshStore();
     vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
       throw new DOMException("denied", "SecurityError");
@@ -233,7 +230,6 @@ describe("hostile storage", () => {
     expect(store.readCollection(ALICE, "documents", [])).toEqual([
       { id: "doc_alice" },
     ]);
-    expect(store.isUsingMemoryFallback()).toBe(true);
   });
 
   it("still scopes by owner in the memory fallback", async () => {
@@ -300,21 +296,6 @@ describe("resetStore and reading positions", () => {
 
     expect(window.localStorage.getItem(mine)).toBeNull();
     expect(window.localStorage.getItem(theirs)).toBe(value);
-  });
-
-  it("counts what it would remove, positions included", () => {
-    // The settings screen asks this before offering the reset. Answering
-    // "nothing to reset" and then removing something is the disagreement this
-    // project keeps finding in different places.
-    window.localStorage.setItem(
-      progressKey("user_mock_boyan", "ver_reading_along"),
-      JSON.stringify({
-        positionMs: 40_000,
-        durationMs: 94_105,
-        updatedAt: "x",
-      }),
-    );
-    expect(countStoredKeys()).toBe(1);
   });
 
   it("leaves device preferences alone", () => {

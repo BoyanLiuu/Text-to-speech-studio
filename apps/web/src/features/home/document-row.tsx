@@ -24,7 +24,7 @@ export const DocumentRow = ({ document }: { document: DocumentSummary }) => {
       <div className="min-w-0 space-y-1">
         <div className="flex min-w-0 items-center gap-2">
           <Link
-            href={`/app/documents/${document.id}`}
+            href={`/documents/${document.id}`}
             className="truncate text-sm font-medium underline-offset-4 hover:underline"
           >
             {document.title}

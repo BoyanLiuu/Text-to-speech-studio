@@ -110,7 +110,7 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
       apiDelete(`/api/v1/documents/${documentId}`, deletionResultSchema),
     onSuccess: () => {
       void queryClient.invalidateQueries();
-      router.push("/app/library");
+      router.push("/library");
     },
     onError: () => setConfirming(null),
   });
@@ -138,7 +138,7 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
             Try again
           </Button>
           <Button size="sm" variant="outline" asChild>
-            <Link href="/app/library">Back to library</Link>
+            <Link href="/library">Back to library</Link>
           </Button>
         </div>
       </div>
@@ -157,7 +157,7 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
   return (
     <div className="space-y-6">
       <Button variant="ghost" size="sm" className="-ml-2" asChild>
-        <Link href="/app/library">
+        <Link href="/library">
           <ArrowLeft aria-hidden />
           Library
         </Link>
@@ -200,7 +200,7 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
             {document.favorite ? "Favourited" : "Favourite"}
           </Button>
           <Button variant="outline" size="sm" asChild>
-            <Link href={`/app/documents/${documentId}/edit`}>
+            <Link href={`/documents/${documentId}/edit`}>
               <Pencil aria-hidden />
               Edit text
             </Link>

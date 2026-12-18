@@ -20,7 +20,7 @@ const signIn = (page: Page) =>
 /** `doc_meditations` has two recordings, one of them outdated. */
 const openMeditations = async (page: Page) => {
   await signIn(page);
-  await page.goto("/app/documents/doc_meditations", {
+  await page.goto("/documents/doc_meditations", {
     waitUntil: "networkidle",
   });
   await expect(
@@ -31,7 +31,7 @@ const openMeditations = async (page: Page) => {
 test("the library's links now lead somewhere", async ({ page }) => {
   // Until this slice every row and tile pointed at a placeholder.
   await signIn(page);
-  await page.goto("/app/library", { waitUntil: "networkidle" });
+  await page.goto("/library", { waitUntil: "networkidle" });
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
 
   await page
@@ -54,14 +54,14 @@ test("a document you wrote shows your text, not fixture filler", async ({
   // placeholder text for a seeded example document; it was never written by
   // anyone."
   await signIn(page);
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
 
   const written = "The tide went out at dawn, and the harbour emptied.";
   await page.getByLabel("Title").fill("Quiet harbour");
   await page.getByLabel("Text").fill(written);
   await page.getByRole("button", { name: "Save document" }).click();
 
-  await expect(page).toHaveURL(/\/app\/documents\/doc_/);
+  await expect(page).toHaveURL(/\/documents\/doc_/);
   await page.getByRole("tab", { name: "Text" }).click();
 
   await expect(page.getByText(written)).toBeVisible();
@@ -74,7 +74,7 @@ test("deleting a recording moves the storage figure", async ({ page }) => {
   // showed half the bytes gone. The dialog promises the figure "may lag by a
   // moment"; it never moved at all.
   await signIn(page);
-  await page.goto("/app", { waitUntil: "networkidle" });
+  await page.goto("/home", { waitUntil: "networkidle" });
 
   const readStorage = async () =>
     page.evaluate(async () => {
@@ -88,7 +88,7 @@ test("deleting a recording moves the storage figure", async ({ page }) => {
   const before = await readStorage();
   expect(before).toBeGreaterThan(0);
 
-  await page.goto("/app/documents/doc_meditations", {
+  await page.goto("/documents/doc_meditations", {
     waitUntil: "networkidle",
   });
   await page
@@ -112,7 +112,7 @@ test("a recording left part-way through deletion can be finished", async ({
   // stranded forever: unplayable, undeletable, still counted in storage, with
   // no handler able to clear the flag.
   await signIn(page);
-  await page.goto("/app/documents/doc_meditations", {
+  await page.goto("/documents/doc_meditations", {
     waitUntil: "networkidle",
   });
 
@@ -174,7 +174,7 @@ test("a recording that cannot play says so and offers no reader link", async ({
 }) => {
   // `doc_long_essay` is AUDIO_ONLY in the fixtures — audio without timings.
   await signIn(page);
-  await page.goto("/app/documents/doc_long_essay", {
+  await page.goto("/documents/doc_long_essay", {
     waitUntil: "networkidle",
   });
 
@@ -256,7 +256,7 @@ test("a confirmed recording deletion removes it and frees its bytes", async ({
   await expect(page.getByRole("tab", { name: "Recordings (1)" })).toBeVisible();
 
   // The library must agree — it had been advertising two.
-  await page.goto("/app/library", { waitUntil: "networkidle" });
+  await page.goto("/library", { waitUntil: "networkidle" });
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await page
     .getByRole("link", { name: "Meditations, Book II" })
@@ -344,7 +344,7 @@ test("deleting the newest recording promotes the next newest, not the array head
     ] as const,
   );
 
-  await page.goto("/app/documents/doc_order_test", {
+  await page.goto("/documents/doc_order_test", {
     waitUntil: "networkidle",
   });
   await page
@@ -388,7 +388,7 @@ test("deleting a document keeps the spending record", async ({ page }) => {
     .getByRole("button", { name: "Delete", exact: true })
     .click();
 
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Meditations, Book II" }),
@@ -400,14 +400,14 @@ test("favouriting from the document page reaches the library", async ({
 }) => {
   // `doc_release_notes` is not a favourite in the fixtures.
   await signIn(page);
-  await page.goto("/app/documents/doc_release_notes", {
+  await page.goto("/documents/doc_release_notes", {
     waitUntil: "networkidle",
   });
 
   await page.getByRole("button", { name: "Favourite" }).click();
   await expect(page.getByRole("button", { name: "Favourited" })).toBeVisible();
 
-  await page.goto("/app/library?favorite=true", { waitUntil: "networkidle" });
+  await page.goto("/library?favorite=true", { waitUntil: "networkidle" });
   await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
   await expect(
     page.getByRole("link", { name: "Release notes — draft 3" }),
@@ -425,7 +425,7 @@ test("another owner's document is not found, not forbidden", async ({
     },
     [SESSION_KEY, "reader"] as const,
   );
-  await page.goto("/app/documents/doc_meditations", {
+  await page.goto("/documents/doc_meditations", {
     waitUntil: "networkidle",
   });
 

@@ -91,7 +91,7 @@ export const HomeDashboard = () => {
           </p>
         </div>
         <Button asChild>
-          <Link href="/app/new">
+          <Link href="/new">
             <FilePlus2 aria-hidden />
             New reading
           </Link>
@@ -137,7 +137,7 @@ export const HomeDashboard = () => {
           {activeJobs.length === 0 ? (
             <p className="text-muted-foreground text-sm">
               No generation running.{" "}
-              <Link href="/app/jobs" className="underline underline-offset-4">
+              <Link href="/jobs" className="underline underline-offset-4">
                 See every job
               </Link>
               , including the ones that need attention.
@@ -190,7 +190,7 @@ const EmptyLibrary = () => (
     </p>
     <div className="flex gap-2">
       <Button size="sm" asChild>
-        <Link href="/app/new">
+        <Link href="/new">
           <FilePlus2 aria-hidden />
           New reading
         </Link>

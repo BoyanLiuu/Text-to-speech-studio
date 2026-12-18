@@ -4,7 +4,7 @@ import { WorkspaceGate } from "@/components/app-shell/workspace-gate";
 import { MockApiBoundary } from "@/components/mock-api-boundary";
 
 /**
- * Every private route except the reader. `/app/read/[versionId]` is in the
+ * Every private route except the reader. `/read/[versionId]` is in the
  * `(reader)` route group and has its own layout — see D016.
  *
  * Three nested gates, in this order, each answering a different question:

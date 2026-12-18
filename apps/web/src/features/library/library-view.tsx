@@ -204,7 +204,7 @@ export const LibraryView = () => {
           </p>
         </div>
         <Button asChild>
-          <Link href="/app/new">
+          <Link href="/new">
             <FilePlus2 aria-hidden />
             New reading
           </Link>
@@ -501,7 +501,7 @@ const EmptyState = ({
           Paste or import some text and pick a voice.
         </p>
         <Button size="sm" className="mt-3" asChild>
-          <Link href="/app/new">
+          <Link href="/new">
             <FilePlus2 aria-hidden />
             New reading
           </Link>

@@ -23,7 +23,7 @@ const signInAs = (page: Page, identityKey: "boyan" | "reader") =>
 
 const openEditor = async (page: Page) => {
   await signInAs(page, "boyan");
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await expect(
     page.getByRole("heading", { name: "New reading", level: 1 }),
   ).toBeVisible();
@@ -112,7 +112,7 @@ test("text over the limit is refused, and says by how much", async ({
   await save.click();
 
   await expect(page.getByText(/100,001 characters is over the/)).toBeVisible();
-  await expect(page).toHaveURL(/\/app\/new$/);
+  await expect(page).toHaveURL(/\/new$/);
 });
 
 test("invalid characters are refused and located", async ({ page }) => {
@@ -172,11 +172,11 @@ test("a valid document saves and opens its page", async ({ page }) => {
   await page.getByRole("button", { name: "Save document" }).click();
 
   // The server assigns the id, so the destination is only knowable afterwards.
-  await expect(page).toHaveURL(/\/app\/documents\/doc_[0-9a-f]{8}$/);
+  await expect(page).toHaveURL(/\/documents\/doc_[0-9a-f]{8}$/);
 
   // And it is in the library the next time it is asked for — proving the write
   // reached the store rather than only the response.
-  await page.goto("/app", { waitUntil: "networkidle" });
+  await page.goto("/home", { waitUntil: "networkidle" });
   await expect(page.getByText("Meditations, Book II").first()).toBeVisible();
 });
 
@@ -213,9 +213,9 @@ test("saving clears the draft so it is not offered again", async ({ page }) => {
   await page.waitForTimeout(1_000);
 
   await page.getByRole("button", { name: "Save document" }).click();
-  await expect(page).toHaveURL(/\/app\/documents\//);
+  await expect(page).toHaveURL(/\/documents\//);
 
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await expect(page.getByText("Unsaved draft from this device")).toHaveCount(0);
 });
 
@@ -239,11 +239,11 @@ test("saving within the debounce window does not resurrect the draft", async ({
 
   // No wait — click inside the debounce window on purpose.
   await page.getByRole("button", { name: "Save document" }).click();
-  await expect(page).toHaveURL(/\/app\/documents\//);
+  await expect(page).toHaveURL(/\/documents\//);
 
   // Past when the stale timer would have fired.
   await page.waitForTimeout(1_200);
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
 
   await expect(page.getByText("Unsaved draft from this device")).toHaveCount(0);
 });
@@ -424,7 +424,7 @@ test("a draft does not cross between identities", async ({ page }) => {
     page.getByRole("heading", { name: "Home", level: 1 }),
   ).toBeVisible();
 
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await page.getByLabel("Title").fill("Boyan's draft");
   await page.getByLabel("Text").fill("private half-sentence");
   await page.waitForTimeout(1_000);
@@ -435,7 +435,7 @@ test("a draft does not cross between identities", async ({ page }) => {
     page.getByRole("heading", { name: "Home", level: 1 }),
   ).toBeVisible();
 
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await expect(page.getByText("Unsaved draft from this device")).toHaveCount(0);
   await expect(page.getByLabel("Text")).toHaveValue("");
 });

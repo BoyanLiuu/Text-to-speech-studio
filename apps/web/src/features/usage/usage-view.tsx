@@ -40,12 +40,30 @@ import { formatBytes } from "@/lib/format";
  * switched off, and showing headroom on the one screen that answers "can I
  * generate right now" would be the worst place to disagree.
  */
+/**
+ * Documents per page in the storage list.
+ *
+ * Ten, because the list is ordered largest-first and the answer to "what is
+ * taking the space" is almost always near the top — a longer page would mostly
+ * be scrolling past things that do not matter.
+ */
+const STORAGE_PAGE_SIZE = 10;
+
 const percent = (part: number, whole: number): number =>
   whole <= 0 ? 100 : Math.min(100, Math.round((part / whole) * 100));
 
 export const UsageView = () => {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState<string | null>(null);
+  /**
+   * Which page of the storage list is shown.
+   *
+   * Paged in the browser rather than on the server: the breakdown arrives whole
+   * in one response — it has to, because the totals above it are sums over all
+   * of it — so asking for a page would mean a second request for data already in
+   * hand.
+   */
+  const [storagePage, setStoragePage] = useState(0);
 
   const detail = useQuery<UsageDetail>({
     queryKey: ["usage-detail"],
@@ -122,6 +140,19 @@ export const UsageView = () => {
   }
 
   const { summary, storage, ledger } = detail.data;
+
+  const pageCount = Math.max(
+    1,
+    Math.ceil(storage.documents.length / STORAGE_PAGE_SIZE),
+  );
+  // Clamped rather than reset: deleting the last document on page three should
+  // land on page two, not throw the reader back to the start of the list.
+  const page = Math.min(storagePage, pageCount - 1);
+  const pageStart = page * STORAGE_PAGE_SIZE;
+  const visibleDocuments = storage.documents.slice(
+    pageStart,
+    pageStart + STORAGE_PAGE_SIZE,
+  );
   /**
    * Any failure, not only a refusal the API envelope describes.
    *
@@ -189,21 +220,6 @@ export const UsageView = () => {
           total={summary.storage.quotaBytes}
           format={formatBytes}
         />
-
-        {storage.reclaimableBytes > 0 ? (
-          <Alert>
-            <Info aria-hidden />
-            <AlertTitle>
-              {formatBytes(storage.reclaimableBytes)} could be freed
-            </AlertTitle>
-            <AlertDescription>
-              That is the recordings whose text has since been edited, plus any
-              whose document is gone. They still play against the text they were
-              made from — nothing is broken — but they are what a reader short
-              of space meant to delete.
-            </AlertDescription>
-          </Alert>
-        ) : null}
 
         {storage.orphanedVersionIds.length > 0 ? (
           <Alert>
@@ -289,19 +305,41 @@ export const UsageView = () => {
           </p>
         ) : (
           <ul className="divide-y rounded-md border">
-            {storage.documents.map((document) => (
-              <StorageRow
-                key={document.documentId}
-                document={document}
-                confirming={confirming === document.documentId}
-                busy={cleanup.isPending}
-                onAsk={() => setConfirming(document.documentId)}
-                onCancel={() => setConfirming(null)}
-                onConfirm={(ids) => cleanup.mutate(ids)}
-              />
+            {visibleDocuments.map((document) => (
+              <StorageRow key={document.documentId} document={document} />
             ))}
           </ul>
         )}
+
+        {pageCount > 1 ? (
+          <nav
+            className="flex items-center justify-between gap-3"
+            aria-label="Storage pages"
+          >
+            <span className="text-muted-foreground text-xs tabular-nums">
+              {pageStart + 1}–{pageStart + visibleDocuments.length} of{" "}
+              {storage.documents.length} documents
+            </span>
+            <span className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page === 0}
+                onClick={() => setStoragePage(page - 1)}
+              >
+                Previous
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={page >= pageCount - 1}
+                onClick={() => setStoragePage(page + 1)}
+              >
+                Next
+              </Button>
+            </span>
+          </nav>
+        ) : null}
 
         <p className="text-muted-foreground text-xs">
           Only recordings marked as made from earlier text can be offered here.
@@ -429,25 +467,11 @@ const Meter = ({
   );
 };
 
-const StorageRow = ({
-  document,
-  confirming,
-  busy,
-  onAsk,
-  onCancel,
-  onConfirm,
-}: {
-  document: DocumentStorageEntry;
-  confirming: boolean;
-  busy: boolean;
-  onAsk: () => void;
-  onCancel: () => void;
-  onConfirm: (versionIds: readonly string[]) => void;
-}) => (
+const StorageRow = ({ document }: { document: DocumentStorageEntry }) => (
   <li className="space-y-2 px-4 py-3">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <Link
-        href={`/app/documents/${document.documentId}`}
+        href={`/documents/${document.documentId}`}
         className="text-sm font-medium hover:underline"
       >
         {document.title}
@@ -467,49 +491,5 @@ const StorageRow = ({
         ? `, ${formatBytes(document.deletingBytes)} being removed`
         : ""}
     </p>
-
-    {document.reclaimableBytes > 0 ? (
-      confirming ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs">
-            {document.keepsARecording
-              ? `Delete ${document.reclaimableVersionIds.length} ${
-                  document.reclaimableVersionIds.length === 1
-                    ? "earlier recording"
-                    : "earlier recordings"
-                } and free ${formatBytes(document.reclaimableBytes)}? The current recording stays, and removal is confirmed before the space is released.`
-              : `Every recording this document has was made from earlier text. Deleting ${
-                  document.reclaimableVersionIds.length === 1
-                    ? "it"
-                    : `these ${document.reclaimableVersionIds.length}`
-                } frees ${formatBytes(document.reclaimableBytes)} and leaves it with no recording at all — it would have to be generated again.`}
-          </span>
-          <Button
-            size="sm"
-            variant="destructive"
-            disabled={busy}
-            onClick={() => onConfirm(document.reclaimableVersionIds)}
-          >
-            <Trash2 aria-hidden />
-            Delete them
-          </Button>
-          <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>
-            Not now
-          </Button>
-        </div>
-      ) : (
-        <Button size="sm" variant="outline" disabled={busy} onClick={onAsk}>
-          <Trash2 aria-hidden />
-          Free {formatBytes(document.reclaimableBytes)}
-        </Button>
-      )
-    ) : null}
-
-    {busy && confirming ? (
-      <span className="text-muted-foreground flex items-center gap-2 text-xs">
-        <Loader2 className="size-3 animate-spin" aria-hidden />
-        Removing
-      </span>
-    ) : null}
   </li>
 );

@@ -465,7 +465,7 @@ export const ReaderView = ({ source }: { source: ReaderSource }) => {
             Try again
           </Button>
           <Button size="sm" variant="outline" asChild>
-            <Link href={source.kind === "api" ? "/app/library" : "/demo"}>
+            <Link href={source.kind === "api" ? "/library" : "/demo"}>
               {source.kind === "api" ? "Back to library" : "All demos"}
             </Link>
           </Button>
@@ -515,7 +515,7 @@ export const ReaderView = ({ source }: { source: ReaderSource }) => {
         </p>
         {source.kind === "api" ? (
           <Button size="sm" variant="outline" asChild>
-            <Link href={`/app/documents/${data.documentId}`}>
+            <Link href={`/documents/${data.documentId}`}>
               Back to the document
             </Link>
           </Button>

@@ -21,7 +21,7 @@ const signInAs = (page: Page, identityKey: "boyan" | "reader") =>
 
 const openEditor = async (page: Page) => {
   await signInAs(page, "boyan");
-  await page.goto("/app/new", { waitUntil: "networkidle" });
+  await page.goto("/new", { waitUntil: "networkidle" });
   await expect(
     page.getByRole("heading", { name: "New reading", level: 1 }),
   ).toBeVisible();

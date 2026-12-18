@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 // The real key, imported rather than mirrored. A hand-copied constant drifts
 // silently: when it stopped matching, `signInAs` wrote a key nobody read, every
-// `/app/*` route rendered "Sign in to continue", and the route walk below still
+// `/*` route rendered "Sign in to continue", and the route walk below still
 // passed because an access-denied page is not an empty one.
 import { SESSION_KEY } from "../../src/mocks/keys";
 
@@ -28,15 +28,14 @@ const ROUTES = [
   "/sign-in",
   "/demo",
   "/demo/reading-along",
-  "/app",
-  "/app/new",
-  "/app/library",
-  "/app/jobs",
-  "/app/usage",
-  "/app/settings",
-  "/app/documents/doc_meditations",
-  "/app/documents/doc_meditations/edit",
-  "/app/read/ver_meditations_joanna",
+  "/home",
+  "/new",
+  "/library",
+  "/jobs",
+  "/usage",
+  "/documents/doc_meditations",
+  "/documents/doc_meditations/edit",
+  "/read/ver_meditations_joanna",
 ] as const;
 
 /**
@@ -94,7 +93,7 @@ test("every route renders with all external requests blocked", async ({
   // `signInAs` leaves every private route showing "Sign in to continue" — which
   // is not an empty body, so the loop below would pass while visiting seven
   // copies of the same page and testing none of the real ones.
-  await page.goto("/app", { waitUntil: "networkidle" });
+  await page.goto("/home", { waitUntil: "networkidle" });
   await expect(
     page.getByRole("heading", { name: "Home", level: 1 }),
   ).toBeVisible();
@@ -142,7 +141,7 @@ test("the mock API answers before the first component asks", async ({
   });
 
   await signInAs(page, "boyan");
-  await page.goto("/app", { waitUntil: "networkidle" });
+  await page.goto("/home", { waitUntil: "networkidle" });
 
   await expect(
     page.getByRole("heading", { name: "Home", level: 1 }),
@@ -164,7 +163,7 @@ test("a non-allowlisted account is refused the workspace", async ({ page }) => {
   // two being collapsed, which would hand the workspace to any signed-in
   // account — the exact failure that makes synthesis cost unbounded.
   await signInAs(page, "outsider");
-  await page.goto("/app", { waitUntil: "networkidle" });
+  await page.goto("/home", { waitUntil: "networkidle" });
 
   await expect(
     page.getByRole("heading", { name: "Access denied" }),

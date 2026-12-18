@@ -21,7 +21,7 @@ const signIn = (page: Page) =>
 
 const openUsage = async (page: Page) => {
   await signIn(page);
-  await page.goto("/app/usage");
+  await page.goto("/usage");
   await expect(
     page.getByRole("heading", { name: "Usage", level: 1 }),
   ).toBeVisible();
@@ -126,68 +126,13 @@ test("the ledger shows an unknown outcome as reserved and nothing else", async (
   expect(kinds).toEqual(["reserved"]);
 });
 
-test("cleanup frees exactly the space it offered", async ({ page }) => {
-  // The promise and the result have to match. An offer of "free 4 MB" that
-  // frees a different number is the count-versus-records disagreement again,
-  // this time with a button attached.
-  await openUsage(page);
-
-  const before = await storageFromApi(page);
-  test.skip(
-    before.storage.reclaimableBytes === 0,
-    "the seeded fixtures have nothing outdated to reclaim",
-  );
-
-  const offer = page.getByRole("button", { name: /^Free / }).first();
-  await expect(offer).toBeVisible();
-  const offered = (await offer.textContent()) ?? "";
-  await offer.click();
-
-  await page.getByRole("button", { name: "Delete them" }).click();
-
-  // Removal is two-phase, so wait for the figure to move rather than for a flag.
-  await expect
-    .poll(async () => (await storageFromApi(page)).storage.totalBytes, {
-      timeout: 15_000,
-    })
-    .toBeLessThan(before.storage.totalBytes);
-
-  // Settled, not mid-loop. Removal is two phases per recording, and a read
-  // landing between them sees a version excluded from reclaimable while still
-  // counted in the total — so the two sides would differ by that version's size
-  // through no fault of the code.
-  //
-  // Waiting for *stability* rather than for zero: only the clicked document is
-  // being cleaned, and the other documents keep their own reclaimable bytes.
-  // Expecting zero asserted that one click cleans the whole account.
-  let previous = -1;
-  await expect
-    .poll(
-      async () => {
-        const now = (await storageFromApi(page)).storage.totalBytes;
-        const settled = now === previous;
-        previous = now;
-        return settled;
-      },
-      { timeout: 15_000, intervals: [500, 500, 500, 1_000] },
-    )
-    .toBe(true);
-
-  const after = await storageFromApi(page);
-  const freed = before.storage.totalBytes - after.storage.totalBytes;
-  expect(freed).toBe(
-    before.storage.reclaimableBytes - after.storage.reclaimableBytes,
-  );
-  expect(offered).toMatch(/Free /);
-});
-
 test("recordings whose document is gone are visible and removable", async ({
   page,
 }) => {
   // §4: never pretend bytes do not exist. An orphan cannot be reached through
   // the library, so this page is the only place it can be seen or removed.
   await signIn(page);
-  await page.goto("/app/library");
+  await page.goto("/library");
   await seeded(page);
 
   // Strand a version by removing its document from the store directly — there is
@@ -206,46 +151,11 @@ test("recordings whose document is gone are visible and removable", async ({
     );
   });
 
-  await page.goto("/app/usage");
+  await page.goto("/usage");
   // The reclaimable notice mentions orphans too, so match the orphan alert's own
   // wording rather than a phrase both carry.
   await expect(page.getByText(/to a document that is gone/)).toBeVisible();
   await expect(page.getByRole("button", { name: /^Remove \d+/ })).toBeVisible();
-});
-
-test("a cleanup the server refuses is reported, not swallowed", async ({
-  page,
-}) => {
-  // The deletions went through bare `fetch`, which rejects only on a network
-  // failure — so a 404 from a recording already removed elsewhere resolved
-  // normally, the loop carried on, and the page reported a cleanup that had
-  // freed nothing. The "did not finish" alert was unreachable, because only
-  // `apiDelete` throws the error it looks for.
-  await openUsage(page);
-
-  const before = await storageFromApi(page);
-  test.skip(
-    before.storage.reclaimableBytes === 0,
-    "the seeded fixtures have nothing outdated to reclaim",
-  );
-
-  // Remove the recordings out from under the page, exactly as a second tab
-  // would, then ask this one to clean them up.
-  await page.evaluate(() => {
-    const key = Object.keys(window.localStorage).find((candidate) =>
-      candidate.endsWith(":versions"),
-    );
-    if (key === undefined) throw new Error("no versions collection");
-    window.localStorage.setItem(key, "[]");
-  });
-
-  await page
-    .getByRole("button", { name: /^Free / })
-    .first()
-    .click();
-  await page.getByRole("button", { name: "Delete them" }).click();
-
-  await expect(page.getByText("That cleanup did not finish")).toBeVisible();
 });
 
 test("the page never says nothing is holding space while reporting bytes", async ({
@@ -255,7 +165,7 @@ test("the page never says nothing is holding space while reporting bytes", async
   // space" under an alert reporting megabytes is the self-contradiction this
   // page exists to avoid.
   await signIn(page);
-  await page.goto("/app/library");
+  await page.goto("/library");
   await seeded(page);
 
   await page.evaluate(() => {
@@ -266,7 +176,7 @@ test("the page never says nothing is holding space while reporting bytes", async
     window.localStorage.setItem(key, "[]");
   });
 
-  await page.goto("/app/usage");
+  await page.goto("/usage");
   await expect(page.getByText(/to a document that is gone/)).toBeVisible();
   await expect(page.getByText("No recordings are holding space.")).toHaveCount(
     0,
@@ -278,7 +188,7 @@ test("removing orphaned recordings asks first", async ({ page }) => {
   // they could be recovered from — and every other destructive action in this
   // view asks before acting.
   await signIn(page);
-  await page.goto("/app/library");
+  await page.goto("/library");
   await seeded(page);
   await page.evaluate(() => {
     const key = Object.keys(window.localStorage).find((candidate) =>
@@ -288,7 +198,7 @@ test("removing orphaned recordings asks first", async ({ page }) => {
     window.localStorage.setItem(key, "[]");
   });
 
-  await page.goto("/app/usage");
+  await page.goto("/usage");
   // Wait for the page before fetching through it: the request goes via the MSW
   // service worker, which has not necessarily claimed the document by the time
   // `goto` resolves, and an unclaimed fetch returns the HTML shell.
@@ -309,55 +219,49 @@ test("removing orphaned recordings asks first", async ({ page }) => {
     .toBeLessThan(before.storage.totalBytes);
 });
 
-test("a cleanup that leaves nothing behind says so", async ({ page }) => {
-  // "Release notes — draft 3" has exactly one recording and it is marked as
-  // made from earlier text, so the prompt's usual promise — "the current
-  // recording stays" — would be false. A destructive confirmation that
-  // misstates what survives is the one piece of copy that has to be exact.
+test("the storage list is paged, and the pages hold every document", async ({
+  page,
+}) => {
+  // The list is ordered largest-first, so the answer to "what is taking the
+  // space" is near the top — but the tail still has to be reachable, and a page
+  // control that drops or repeats a row is worse than no control.
   await openUsage(page);
 
-  const row = page
-    .locator("li")
-    .filter({ hasText: "Release notes — draft 3" })
-    .first();
-  await expect(row).toBeVisible();
-  await row.getByRole("button", { name: /^Free / }).click();
+  const total = (await storageFromApi(page)).storage.documents.length;
+  test.skip(total <= 10, "the seeded fixtures fit on one page");
 
   await expect(
-    row.getByText(/leaves it with no recording at all/),
+    page.getByRole("navigation", { name: "Storage pages" }),
   ).toBeVisible();
-  await expect(row.getByText(/The current recording stays/)).toHaveCount(0);
+  await expect(
+    page.getByText(new RegExp(`of ${total} documents`)),
+  ).toBeVisible();
+
+  const first = await page.locator("ul li a").allInnerTexts();
+  expect(first.length).toBeLessThanOrEqual(10);
+
+  await expect(page.getByRole("button", { name: "Previous" })).toBeDisabled();
+  await page.getByRole("button", { name: "Next" }).click();
+
+  const second = await page.locator("ul li a").allInnerTexts();
+  // A different page, and no row appears on both.
+  expect(second).not.toEqual(first);
+  expect(first.filter((title) => second.includes(title))).toEqual([]);
+
+  await page.getByRole("button", { name: "Previous" }).click();
+  expect(await page.locator("ul li a").allInnerTexts()).toEqual(first);
 });
 
-test("a partly failed cleanup still re-reads the figures", async ({ page }) => {
-  // Refetching only on success left the page listing recordings that were gone
-  // and offering their bytes; pressing the offer again re-sent the first id, hit
-  // its 404 and never reached the untouched ones, so the row could not be
-  // recovered without a manual reload.
+test("the storage list offers nothing to delete", async ({ page }) => {
+  // Deletion lives on the document page, where you can see and hear what you are
+  // removing. The bulk offers here acted on a state the app cannot produce —
+  // nothing marks a recording outdated in phase 1 — and duplicated a control
+  // that was already better placed.
   await openUsage(page);
-
-  const before = await storageFromApi(page);
-  test.skip(
-    before.storage.reclaimableBytes === 0,
-    "the seeded fixtures have nothing outdated to reclaim",
-  );
-
-  await page.evaluate(() => {
-    const key = Object.keys(window.localStorage).find((candidate) =>
-      candidate.endsWith(":versions"),
-    );
-    if (key === undefined) throw new Error("no versions collection");
-    window.localStorage.setItem(key, "[]");
-  });
-
-  await page
-    .getByRole("button", { name: /^Free / })
-    .first()
-    .click();
-  await page.getByRole("button", { name: "Delete them" }).click();
-
-  await expect(page.getByText("That cleanup did not finish")).toBeVisible();
-  // And the page has re-read: nothing is offered any more, because nothing is
-  // there. Before the fix it kept offering bytes that had already gone.
   await expect(page.getByRole("button", { name: /^Free / })).toHaveCount(0);
+  await expect(page.getByText(/could be freed/)).toHaveCount(0);
+
+  // The breakdown itself still answers the question it is there for.
+  await expect(page.getByText(/recordings/).first()).toBeVisible();
+  await expect(page.locator("ul li a").first()).toBeVisible();
 });

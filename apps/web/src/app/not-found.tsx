@@ -10,7 +10,7 @@ export default function NotFound() {
       </p>
       <div className="flex gap-2">
         <Button size="sm" asChild>
-          <Link href="/app">Workspace</Link>
+          <Link href="/home">Workspace</Link>
         </Button>
         <Button size="sm" variant="outline" asChild>
           <Link href="/">Landing page</Link>

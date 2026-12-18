@@ -33,7 +33,7 @@ export const DocumentCard = ({ document }: { document: DocumentSummary }) => {
       <CardContent className="space-y-2">
         <div className="flex items-start gap-2">
           <Link
-            href={`/app/documents/${document.id}`}
+            href={`/documents/${document.id}`}
             className="line-clamp-2 flex-1 text-sm font-medium underline-offset-4 hover:underline"
           >
             {document.title}

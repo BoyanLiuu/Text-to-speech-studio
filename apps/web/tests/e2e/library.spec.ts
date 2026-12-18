@@ -35,7 +35,7 @@ const settled = async (page: Page) => {
 
 const openLibrary = async (page: Page, search = "") => {
   await signInAs(page, "boyan");
-  await page.goto(`/app/library${search}`, { waitUntil: "networkidle" });
+  await page.goto(`/library${search}`, { waitUntil: "networkidle" });
   await expect(
     page.getByRole("heading", { name: "Library", level: 1 }),
   ).toBeVisible();
@@ -97,14 +97,14 @@ test("the URL carries the view, so it can be shared and reversed", async ({
   await expect(page.locator("ul li a")).toHaveCount(filteredCount);
 
   await page.goBack({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
 });
 
 test("an unfiltered library has a clean URL", async ({ page }) => {
   // Only non-default values are written, so the parsed query and the URL cannot
   // drift into two spellings of the same view.
   await openLibrary(page);
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
 });
 
 test("search is debounced and narrows the list", async ({ page }) => {
@@ -140,7 +140,7 @@ test("no matches is a different state from no documents", async ({ page }) => {
 
   await page.getByRole("button", { name: "Clear filters" }).first().click();
   await expect(page.getByText("Nothing matches these filters")).toHaveCount(0);
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
 });
 
 test("a genuinely empty library gets the create prompt, not the no-matches one", async ({
@@ -169,7 +169,7 @@ test("a genuinely empty library gets the create prompt, not the no-matches one",
     ] as const,
   );
 
-  await page.goto("/app/library", { waitUntil: "networkidle" });
+  await page.goto("/library", { waitUntil: "networkidle" });
   await settled(page);
 
   await expect(page.getByText("No documents yet")).toBeVisible();
@@ -192,7 +192,7 @@ test("an offset past the end offers a way back, not an empty library", async ({
 
   await page.getByRole("button", { name: "Back to the first page" }).click();
   await settled(page);
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
   await expect(page.getByText(/Page 1 of/)).toBeVisible();
 });
 
@@ -279,7 +279,7 @@ test("the grid view is a device preference, not part of the shared view", async 
     "aria-pressed",
     "true",
   );
-  await expect(page).toHaveURL(/\/app\/library$/);
+  await expect(page).toHaveURL(/\/library$/);
 
   await page.reload({ waitUntil: "networkidle" });
   await expect(page.getByRole("button", { name: "Grid view" })).toHaveAttribute(

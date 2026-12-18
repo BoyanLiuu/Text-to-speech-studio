@@ -40,7 +40,7 @@ const highlighted = (page: Page, name: string) =>
 
 const openFixture = async (page: Page) => {
   await signIn(page);
-  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await page.goto(`/read/${FIXTURE_VERSION}`);
   await expect(
     page.getByRole("heading", { name: "Reading Along", level: 1 }),
   ).toBeVisible();
@@ -197,7 +197,7 @@ test("a simulated recording says it has nothing to play", async ({ page }) => {
   // Saying so is the required state — a reader that played *something* would
   // look like it worked.
   await signIn(page);
-  await page.goto("/app/read/ver_spanish_lucia");
+  await page.goto("/read/ver_spanish_lucia");
 
   await expect(page.getByText("This recording was simulated")).toBeVisible();
   await expect(page.getByRole("button", { name: "Play" })).toHaveCount(0);
@@ -213,7 +213,7 @@ test("an outdated recording admits the text is not what it says", async ({
   // *current* text — exactly the impression that makes correct synchronization
   // look broken.
   await signIn(page);
-  await page.goto("/app/read/ver_release_amy");
+  await page.goto("/read/ver_release_amy");
 
   await expect(page.getByText("EARLIER TEXT")).toBeVisible();
   await expect(
@@ -320,7 +320,7 @@ test("where you got to is remembered and offered back", async ({ page }) => {
     page.getByRole("heading", { name: "Reading Along", level: 1 }),
   ).toBeVisible();
 
-  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await page.goto(`/read/${FIXTURE_VERSION}`);
   await expect(page.getByText("Picked up where you left off")).toBeVisible();
   await expect(page.getByText(/Resumed at 0:40/)).toBeVisible();
   expect(
@@ -345,7 +345,7 @@ test("a recording played to the end opens at the beginning next time", async ({
     page.getByRole("heading", { name: "Reading Along", level: 1 }),
   ).toBeVisible();
 
-  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await page.goto(`/read/${FIXTURE_VERSION}`);
   await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
   expect(Number(await page.getByLabel("Position").inputValue())).toBe(0);
 });
@@ -517,7 +517,7 @@ test("resetting all local data forgets where you got to", async ({
   await page.getByRole("button", { name: "Switch identity" }).click();
   await page.getByRole("button", { name: "Reset all local data" }).click();
 
-  await page.goto(`/app/read/${FIXTURE_VERSION}`);
+  await page.goto(`/read/${FIXTURE_VERSION}`);
   await expect(page.getByText(/181 words timed/)).toBeVisible();
   await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
   expect(Number(await page.getByLabel("Position").inputValue())).toBe(0);
@@ -547,7 +547,7 @@ test("a recording with no audio is not told it is resuming", async ({
     );
   });
 
-  await page.goto("/app/read/ver_spanish_lucia");
+  await page.goto("/read/ver_spanish_lucia");
   await expect(page.getByText("This recording was simulated")).toBeVisible();
   await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
 });

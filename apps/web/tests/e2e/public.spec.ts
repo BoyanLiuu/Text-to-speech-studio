@@ -86,7 +86,7 @@ test("the demo offers downloads but no way to generate", async ({ page }) => {
 
 test("the demo's chrome never points into the workspace", async ({ page }) => {
   // Reusing the private reader brought its chrome with it: the header linked
-  // "Back to the document" at `/app/documents/demo_reading-along`, so a
+  // "Back to the document" at `/documents/demo_reading-along`, so a
   // signed-out visitor landed on the access gate for an id no account holds.
   await page.goto("/demo/reading-along");
   await expect(page.getByText(/181 words timed/)).toBeVisible();
@@ -99,10 +99,18 @@ test("the demo's chrome never points into the workspace", async ({ page }) => {
     .evaluateAll((links) =>
       links.map((link) => link.getAttribute("href") ?? ""),
     );
-  // Nothing into the workspace at all. `/sign-in` is the one deliberate link
-  // out of here, and it is an invitation rather than a dead end — it lives
-  // outside `/app/`, which is why the filter is written this way.
-  expect(hrefs.filter((href) => href.startsWith("/app/"))).toEqual([]);
+  // Nothing into the workspace at all. Listed by name rather than by prefix:
+  // flattening the routes removed the `/app/` prefix this used to filter on,
+  // and a bulk rewrite turned that filter into `startsWith("/")`, which matches
+  // every link on the page — a test that failed loudly, but would have been
+  // just as easy to "fix" by loosening it until it passed.
+  const WORKSPACE = ["/home", "/library", "/jobs", "/usage", "/new"];
+  for (const href of hrefs) {
+    expect(WORKSPACE).not.toContain(href);
+    expect(href.startsWith("/documents/")).toBe(false);
+    expect(href.startsWith("/read/")).toBe(false);
+  }
+  // The one deliberate link out of here, an invitation rather than a dead end.
   expect(hrefs).toContain("/sign-in");
 });
 
@@ -158,7 +166,7 @@ test("signing in is offered, and is the only way into the workspace", async ({
   await expect(page).toHaveURL(/\/sign-in/);
 
   // And the workspace itself refuses without one.
-  await page.goto("/app/library");
+  await page.goto("/library");
   await expect(page.getByText(/Sign in to continue/)).toBeVisible();
 });
 
@@ -173,7 +181,7 @@ test("the private reader still works, so the shared source did not break it", as
     },
     [SESSION_KEY, "boyan"] as const,
   );
-  await page.goto("/app/read/ver_reading_along");
+  await page.goto("/read/ver_reading_along");
   await expect(page.getByText(/181 words timed/)).toBeVisible();
   await expect(page.getByText("LOCAL FIXTURE")).toBeVisible();
 });

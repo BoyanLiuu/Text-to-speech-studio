@@ -18,7 +18,7 @@ import { useCallback, useMemo } from "react";
  * everything.
  *
  * Only non-default values are written. An unfiltered library therefore has a
- * clean `/app/library` URL rather than one carrying six parameters that all say
+ * clean `/library` URL rather than one carrying six parameters that all say
  * "no opinion" — which also means the parsed query and the URL cannot drift
  * into two spellings of the same view.
  */
@@ -91,7 +91,7 @@ export const useLibraryQuery = () => {
       }
 
       const search = params.toString();
-      const url = search.length > 0 ? `/app/library?${search}` : "/app/library";
+      const url = search.length > 0 ? `/library?${search}` : "/library";
 
       // `replace` for typing, `push` for a deliberate change. Pushing every
       // keystroke would fill the history with one entry per character, so the

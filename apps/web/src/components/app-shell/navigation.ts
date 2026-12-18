@@ -4,7 +4,6 @@ import {
   Gauge,
   Home,
   Library,
-  Settings,
   type LucideIcon,
 } from "lucide-react";
 
@@ -25,60 +24,57 @@ export type NavItem = {
 
 export const PRIMARY_NAV: readonly NavItem[] = [
   {
-    href: "/app",
+    href: "/home",
     label: "Home",
     icon: Home,
     description: "Continue reading, recent documents and active jobs",
   },
   {
-    href: "/app/new",
+    href: "/new",
     label: "New reading",
     icon: FilePlus2,
     description: "Paste or import text and choose a voice",
   },
   {
-    href: "/app/library",
+    href: "/library",
     label: "Library",
     icon: Library,
     description: "Every document and recording you have made",
   },
   {
-    href: "/app/jobs",
+    href: "/jobs",
     label: "Jobs",
     icon: Briefcase,
     description: "Generation progress, failures and retries",
   },
   {
-    href: "/app/usage",
+    href: "/usage",
     label: "Usage",
     icon: Gauge,
     description: "Synthesis budget, storage and cleanup",
-  },
-  {
-    href: "/app/settings",
-    label: "Settings",
-    icon: Settings,
-    description: "Reading preferences and local data",
   },
 ];
 
 /**
  * Whether a nav item is the active one.
  *
- * Two things this has to get right, and a bare `startsWith` gets both wrong:
+ * The rule a bare `startsWith` gets wrong: **the prefix must end at a path
+ * segment.** `/new` would otherwise match a future `/newsletter`, and `/jobs`
+ * would match `/jobsomething`. Cheap to prevent now, invisible and confusing to
+ * debug later.
  *
- *  - `/app` is exact. Every other route is nested beneath it, so prefix
- *    matching would light up Home on every page in the app.
- *  - The prefix must end at a path segment. `/app/new` would otherwise match a
- *    future `/app/newsletter`, and `/app/jobs` would match `/app/jobsomething`.
- *    Cheap to prevent now, invisible and confusing to debug later.
+ * Home needed a special case when the dashboard was `/app` and every other page
+ * hung beneath it — prefix matching lit Home up everywhere. Flattening the
+ * routes made it a sibling with no children of its own, so the exact match it
+ * used to need is now what `pathname === href` already gives, and the special
+ * case has been removed rather than left as a guard against a shape that no
+ * longer exists.
  */
 export const isNavItemActive = (href: string, pathname: string): boolean => {
-  if (href === "/app") return pathname === "/app";
   if (pathname === href || pathname.startsWith(`${href}/`)) return true;
 
   // A document is reached from the library and belongs to it, but lives at
-  // `/app/documents/...` rather than under `/app/library`. Without this the
+  // `/documents/...` rather than under `/library`. Without this the
   // sidebar highlights nothing at all while a document is open.
-  return href === "/app/library" && pathname.startsWith("/app/documents/");
+  return href === "/library" && pathname.startsWith("/documents/");
 };
