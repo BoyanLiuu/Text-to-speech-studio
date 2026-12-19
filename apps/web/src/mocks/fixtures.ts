@@ -53,7 +53,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Reading Along",
       codePointCount: [...READING_ALONG_TEXT].length,
       languageCodes: ["en-US"],
-      tags: ["sample"],
       favorite: false,
       audioVersionCount: 1,
       latestVersion: {
@@ -71,7 +70,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Meditations, Book II",
       codePointCount: 8_412,
       languageCodes: ["en-US"],
-      tags: ["philosophy", "classics"],
       favorite: true,
       audioVersionCount: 2,
       latestVersion: {
@@ -89,7 +87,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Noticias de la semana",
       codePointCount: 2_204,
       languageCodes: ["es-ES"],
-      tags: ["language-learning"],
       favorite: true,
       audioVersionCount: 1,
       latestVersion: {
@@ -109,7 +106,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Release notes — draft 3",
       codePointCount: 1_867,
       languageCodes: ["en-GB"],
-      tags: ["work"],
       favorite: false,
       audioVersionCount: 1,
       latestVersion: {
@@ -128,7 +124,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "On the difficulty of measuring anything",
       codePointCount: 41_980,
       languageCodes: ["en-US"],
-      tags: [],
       favorite: false,
       audioVersionCount: 1,
       latestVersion: {
@@ -147,7 +142,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Untitled draft",
       codePointCount: 318,
       languageCodes: [],
-      tags: [],
       favorite: false,
       audioVersionCount: 0,
       latestVersion: null,
@@ -161,7 +155,6 @@ const DOCUMENTS_BY_OWNER: Record<string, DocumentSummary[]> = {
       title: "Four short poems",
       codePointCount: 1_102,
       languageCodes: ["en-US"],
-      tags: ["poetry"],
       favorite: false,
       audioVersionCount: 1,
       latestVersion: {

@@ -790,33 +790,37 @@ const ReaderSettings = ({
     )}
 
     <div className="flex flex-wrap items-center gap-4">
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
+          className="cursor-pointer"
           checked={showWord}
           onChange={(event) => onShowWord(event.target.checked)}
         />
         Highlight the word
       </label>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
+          className="cursor-pointer"
           checked={showSentence}
           onChange={(event) => onShowSentence(event.target.checked)}
         />
         Highlight the sentence
       </label>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
+          className="cursor-pointer"
           checked={autoFollow}
           onChange={(event) => onAutoFollow(event.target.checked)}
         />
         Scroll to keep up
       </label>
-      <label className="flex items-center gap-2 text-sm">
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
         <input
           type="checkbox"
+          className="cursor-pointer"
           checked={serif}
           onChange={(event) => onSerif(event.target.checked)}
         />
@@ -833,7 +837,7 @@ const ReaderSettings = ({
           id="reader-size"
           value={fontScale}
           onChange={(event) => onFontScale(Number(event.target.value))}
-          className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+          className="border-input bg-background h-8 cursor-pointer rounded-md border px-2 text-xs"
         >
           {FONT_SIZES.map((size) => (
             <option key={size} value={size}>
@@ -851,7 +855,7 @@ const ReaderSettings = ({
           id="reader-measure"
           value={measure}
           onChange={(event) => onMeasure(Number(event.target.value))}
-          className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+          className="border-input bg-background h-8 cursor-pointer rounded-md border px-2 text-xs"
         >
           {MEASURES.map((width) => (
             <option key={width} value={width}>

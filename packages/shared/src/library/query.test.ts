@@ -15,7 +15,6 @@ const doc = (
   title: "Untitled",
   codePointCount: 100,
   languageCodes: [],
-  tags: [],
   favorite: false,
   audioVersionCount: 0,
   latestVersion: null,
@@ -108,22 +107,10 @@ describe("title search", () => {
 
 describe("filters", () => {
   const library = [
-    doc({
-      id: "a",
-      tags: ["work", "study"],
-      languageCodes: ["en-US"],
-      favorite: true,
-    }),
-    doc({ id: "b", tags: ["work"], languageCodes: ["es-ES"] }),
-    doc({ id: "c", tags: ["study"], languageCodes: ["en-US", "es-ES"] }),
+    doc({ id: "a", languageCodes: ["en-US"], favorite: true }),
+    doc({ id: "b", languageCodes: ["es-ES"] }),
+    doc({ id: "c", languageCodes: ["en-US", "es-ES"] }),
   ];
-
-  it("narrows on every selected tag, not any", () => {
-    // Tags have to narrow or selecting a second one is merely a different view
-    // rather than a more specific one.
-    expect(idsOf(library, { tags: ["work"] }).sort()).toEqual(["a", "b"]);
-    expect(idsOf(library, { tags: ["work", "study"] })).toEqual(["a"]);
-  });
 
   it("matches a document with the language on any version", () => {
     // FEATURE_ARCHITECTURE §7: a document read in two languages belongs under
@@ -137,8 +124,9 @@ describe("filters", () => {
   });
 
   it("combines filters", () => {
-    expect(idsOf(library, { tags: ["study"], language: "es-ES" })).toEqual([
-      "c",
+    // Each narrows the last, rather than each replacing it.
+    expect(idsOf(library, { language: "en-US", favorite: true })).toEqual([
+      "a",
     ]);
   });
 });
@@ -245,10 +233,12 @@ describe("pagination", () => {
   });
 
   it("counts the filtered set for pagination", () => {
-    const tagged = library.map((document, index) =>
-      index < 3 ? { ...document, tags: ["rare"] } : document,
+    // `total` is the matches, not the collection — otherwise the pager offers a
+    // next page that is empty.
+    const marked = library.map((document, index) =>
+      index < 3 ? { ...document, favorite: true } : document,
     );
-    const page = queryDocuments(tagged, q({ tags: ["rare"] }));
+    const page = queryDocuments(marked, q({ favorite: true }));
     expect(page.total).toBe(3);
     expect(page.nextOffset).toBe(null);
   });
@@ -256,21 +246,21 @@ describe("pagination", () => {
 
 describe("facets and empty states", () => {
   const library = [
-    doc({ id: "a", tags: ["work"], languageCodes: ["en-US"], favorite: true }),
-    doc({ id: "b", tags: ["work", "study"], languageCodes: ["en-US"] }),
-    doc({ id: "c", tags: ["study"], languageCodes: ["es-ES"] }),
+    doc({ id: "a", languageCodes: ["en-US"], favorite: true }),
+    doc({ id: "b", languageCodes: ["en-US"] }),
+    doc({ id: "c", languageCodes: ["es-ES"] }),
   ];
 
   it("counts facets over the whole collection, not the filtered page", () => {
     // Counting the filtered set makes each facet report the count it would have
-    // after also applying itself: the selected tag reads its own count and
+    // after also applying itself: the selected language reads its own count and
     // every other reads zero, so the controls stop being usable for narrowing.
-    const page = queryDocuments(library, q({ tags: ["work"] }));
+    const page = queryDocuments(library, q({ language: "en-US" }));
 
     expect(page.items).toHaveLength(2);
-    expect(page.facets.tags).toEqual([
-      { name: "study", count: 2 },
-      { name: "work", count: 2 },
+    expect(page.facets.languages).toEqual([
+      { code: "en-US", count: 2 },
+      { code: "es-ES", count: 1 },
     ]);
     expect(page.facets.favoriteCount).toBe(1);
   });
@@ -288,9 +278,9 @@ describe("facets and empty states", () => {
   });
 
   it("orders facets by count then name, so they do not reshuffle", () => {
-    expect(facetsOf(library).tags.map((tag) => tag.name)).toEqual([
-      "study",
-      "work",
+    expect(facetsOf(library).languages.map((entry) => entry.code)).toEqual([
+      "en-US",
+      "es-ES",
     ]);
   });
 });

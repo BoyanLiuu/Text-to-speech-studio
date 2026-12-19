@@ -16,7 +16,6 @@ const doc = (id: string, title: string): DocumentSummary => ({
   title,
   codePointCount: 100,
   languageCodes: ["en-US"],
-  tags: [],
   favorite: false,
   audioVersionCount: 1,
   latestVersion: null,

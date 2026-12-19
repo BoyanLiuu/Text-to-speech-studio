@@ -130,7 +130,7 @@ export const ReaderPlayer = ({
             id="reader-rate"
             value={state.rate}
             onChange={(event) => onRate(Number(event.target.value))}
-            className="border-input bg-background h-8 rounded-md border px-2 text-xs"
+            className="border-input bg-background h-8 cursor-pointer rounded-md border px-2 text-xs"
           >
             {RATES.map((rate) => (
               <option key={rate} value={rate}>

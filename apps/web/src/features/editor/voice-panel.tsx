@@ -216,7 +216,7 @@ export const VoicePanel = ({
                     event.target.value === "" ? undefined : event.target.value,
                   )
                 }
-                className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
+                className="border-input bg-background h-9 w-full cursor-pointer rounded-md border px-3 text-sm"
               >
                 <option value="">All languages</option>
                 {catalog.data.languages.map((entry) => (

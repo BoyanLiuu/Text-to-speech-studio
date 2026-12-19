@@ -62,11 +62,6 @@ export const DocumentCard = ({ document }: { document: DocumentSummary }) => {
               {badge.label}
             </Badge>
           ) : null}
-          {document.tags.map((tag) => (
-            <Badge key={tag} variant="outline" className="text-[10px]">
-              {tag}
-            </Badge>
-          ))}
         </div>
       </CardContent>
     </Card>

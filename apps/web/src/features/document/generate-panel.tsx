@@ -125,7 +125,7 @@ export const GeneratePanel = ({
           onChange={(event) =>
             setScenario(event.target.value as GenerationScenario)
           }
-          className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
+          className="border-input bg-background h-9 w-full cursor-pointer rounded-md border px-3 text-sm"
         >
           {GENERATION_SCENARIOS.map((option) => (
             <option key={option} value={option}>
@@ -142,7 +142,7 @@ export const GeneratePanel = ({
           value={voiceId ?? ""}
           disabled={catalog.isPending || available.length === 0}
           onChange={(event) => setChosenVoice(event.target.value)}
-          className="border-input bg-background h-9 w-full rounded-md border px-3 text-sm"
+          className="border-input bg-background h-9 w-full cursor-pointer rounded-md border px-3 text-sm"
         >
           {available.map((voice) => (
             <option key={voice.id} value={voice.id}>

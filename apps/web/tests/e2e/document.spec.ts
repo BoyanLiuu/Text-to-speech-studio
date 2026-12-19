@@ -297,7 +297,6 @@ test("deleting the newest recording promotes the next newest, not the array head
             title: "Order test",
             codePointCount: 100,
             languageCodes: ["en-US"],
-            tags: [],
             favorite: false,
             audioVersionCount: 3,
             latestVersion: {

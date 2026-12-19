@@ -86,13 +86,13 @@ test("the URL carries the view, so it can be shared and reversed", async ({
   // rather than leaving the page.
   await openLibrary(page);
 
-  await page.getByRole("button", { name: /^#work/ }).click();
-  await expect(page).toHaveURL(/tags=work/);
+  await page.getByRole("button", { name: /^en-US/ }).click();
+  await expect(page).toHaveURL(/language=en-US/);
   await settled(page);
 
   const filteredCount = await page.locator("ul li a").count();
   await page.reload({ waitUntil: "networkidle" });
-  await expect(page).toHaveURL(/tags=work/);
+  await expect(page).toHaveURL(/language=en-US/);
   await settled(page);
   await expect(page.locator("ul li a")).toHaveCount(filteredCount);
 
@@ -208,8 +208,8 @@ test("Back restores a search term instead of being undone by the debounce", asyn
   await expect(page).toHaveURL(/q=grammar/);
   await settled(page);
 
-  await page.getByRole("button", { name: /^#study/ }).click();
-  await expect(page).toHaveURL(/tags=study/);
+  await page.getByRole("button", { name: "Favourites", exact: false }).click();
+  await expect(page).toHaveURL(/favorite=true/);
 
   await page.getByLabel("Search titles").fill("");
   await expect(page).not.toHaveURL(/q=/);
@@ -227,19 +227,23 @@ test("Back restores a search term instead of being undone by the debounce", asyn
 });
 
 test("filters compose, and narrow rather than widen", async ({ page }) => {
+  // Adding a second filter has to make the result smaller. Tags were the pair
+  // this used to check; with them gone, language and favourites are the two
+  // that can be held at once.
   await openLibrary(page);
 
-  await page.getByRole("button", { name: /^#study/ }).click();
+  await page.getByRole("button", { name: /^en-US/ }).click();
   await settled(page);
-  const studyOnly = await page.locator("ul li a").count();
+  const languageOnly = await page.locator("ul li a").count();
+  expect(languageOnly).toBeGreaterThan(0);
 
-  await page.getByRole("button", { name: /^#work/ }).click();
-  await expect(page).toHaveURL(/tags=study/);
-  await expect(page).toHaveURL(/tags=work/);
+  await page.getByRole("button", { name: "Favourites", exact: false }).click();
+  await expect(page).toHaveURL(/language=en-US/);
+  await expect(page).toHaveURL(/favorite=true/);
   await settled(page);
 
   const both = await page.locator("ul li a").count();
-  expect(both).toBeLessThan(studyOnly);
+  expect(both).toBeLessThan(languageOnly);
   expect(both).toBeGreaterThan(0);
 });
 
@@ -262,7 +266,7 @@ test("changing a filter returns to the first page", async ({ page }) => {
   await page.getByRole("button", { name: "Next" }).click();
   await expect(page).toHaveURL(/offset=20/);
 
-  await page.getByRole("button", { name: /^#work/ }).click();
+  await page.getByRole("button", { name: /^en-US/ }).click();
   await expect(page).not.toHaveURL(/offset=/);
   await expect(page.getByText(/Page 1 of/)).toBeVisible();
 });

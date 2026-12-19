@@ -296,11 +296,8 @@ export const handlers = [
     if (!auth.ok) return auth.response;
 
     const url = new URL(request.url);
-    // Repeated `tags` parameters rather than one comma-joined value, so a tag
-    // containing a comma cannot split into two.
     const parsed = documentQuerySchema.safeParse({
       q: url.searchParams.get("q") ?? undefined,
-      tags: url.searchParams.getAll("tags"),
       language: url.searchParams.get("language") ?? undefined,
       status: url.searchParams.get("status") ?? undefined,
       // Passed through as the raw string so the schema decides. Reading it as
@@ -510,7 +507,6 @@ export const handlers = [
       title: validation.title,
       codePointCount: validation.measurements.codePointCount,
       languageCodes: [],
-      tags: [],
       favorite: false,
       audioVersionCount: 0,
       latestVersion: null,
@@ -753,7 +749,6 @@ export const handlers = [
       ...existing,
       title,
       favorite: parsed.data.favorite ?? existing.favorite,
-      tags: parsed.data.tags ?? existing.tags,
       updatedAt: new Date().toISOString(),
     };
 

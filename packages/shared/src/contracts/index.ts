@@ -96,7 +96,6 @@ export const documentSummarySchema = z.object({
   /** Unicode code points of the current text, not UTF-16 length. */
   codePointCount: z.number().int().nonnegative(),
   languageCodes: z.array(z.string()),
-  tags: z.array(z.string()),
   favorite: z.boolean(),
   audioVersionCount: z.number().int().nonnegative(),
   /** Absent when no version has ever been generated. */
@@ -294,15 +293,6 @@ export type DocumentStatus = (typeof DOCUMENT_STATUSES)[number];
 export const documentQuerySchema = z.object({
   /** Title substring, case- and accent-insensitive. */
   q: z.string().trim().max(200).optional(),
-  /**
-   * All listed tags must be present — narrowing, not widening.
-   *
-   * Bounded in both directions, because from M05 each tag becomes a predicate
-   * against Postgres: an unbounded array let `?tags=a&tags=b…` repeated a few
-   * thousand times through, and the real endpoint would have accepted it too.
-   * The element cap matches the tag-name limit the UI allows.
-   */
-  tags: z.array(z.string().max(64)).max(32).default([]),
   /** Matches a document with **any** version in this language. §7. */
   language: z.string().optional(),
   status: z.enum(DOCUMENT_STATUSES).optional(),
@@ -333,11 +323,10 @@ export type DocumentQuery = z.infer<typeof documentQuerySchema>;
  * rather than the current page.
  *
  * Returned with the list so the filter controls can be built from what exists
- * instead of a hardcoded set — and so a tag with no documents left does not
- * linger as an option that returns nothing.
+ * instead of a hardcoded set — and so a language with no documents left does
+ * not linger as an option that returns nothing.
  */
 export const documentFacetsSchema = z.object({
-  tags: z.array(z.object({ name: z.string(), count: z.number().int() })),
   languages: z.array(z.object({ code: z.string(), count: z.number().int() })),
   favoriteCount: z.number().int().nonnegative(),
 });
@@ -463,15 +452,14 @@ export const documentDetailSchema = z.object({
 export type DocumentDetail = z.infer<typeof documentDetailSchema>;
 
 /**
- * Editing a document's metadata. Every field optional, because the three
- * controls that use it — rename, favourite, tags — are independent and sending
- * the others would make each one a read-modify-write that can clobber.
+ * Editing a document's metadata. Every field optional, because the controls
+ * that use it — rename and favourite — are independent, and sending the other
+ * would make each one a read-modify-write that can clobber.
  */
 export const updateDocumentRequestSchema = z
   .object({
     title: z.string().max(4096).optional(),
     favorite: z.boolean().optional(),
-    tags: z.array(z.string().max(64)).max(32).optional(),
   })
   // `strict`, or Zod strips unknown keys and the handler's "unrecognised
   // fields" rejection is unreachable — a client sending `codePointCount` got a

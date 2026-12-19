@@ -21,7 +21,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -175,15 +174,6 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
               : `${versions.length} recording${versions.length === 1 ? "" : "s"}, ${formatBytes(totalBytes)}`}{" "}
             · changed {formatTimestamp(document.updatedAt)}
           </p>
-          {document.tags.length > 0 ? (
-            <div className="flex flex-wrap gap-1 pt-1">
-              {document.tags.map((tag) => (
-                <Badge key={tag} variant="outline" className="text-[10px]">
-                  {tag}
-                </Badge>
-              ))}
-            </div>
-          ) : null}
         </div>
 
         <div className="flex shrink-0 flex-wrap gap-1.5">

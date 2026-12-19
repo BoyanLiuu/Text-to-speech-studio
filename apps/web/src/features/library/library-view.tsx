@@ -238,7 +238,7 @@ export const LibraryView = () => {
               onChange={(event) =>
                 setFilter({ sort: event.target.value as DocumentSort })
               }
-              className="border-input bg-background h-9 rounded-md border px-3 text-sm"
+              className="border-input bg-background h-9 cursor-pointer rounded-md border px-3 text-sm"
             >
               {DOCUMENT_SORTS.map((sort) => (
                 <option key={sort} value={sort}>
@@ -342,26 +342,6 @@ export const LibraryView = () => {
                 {language.code} ({language.count})
               </Button>
             ))}
-
-            {data.facets.tags.map((tag) => {
-              const selected = query.tags.includes(tag.name);
-              return (
-                <Button
-                  key={tag.name}
-                  variant={selected ? "secondary" : "outline"}
-                  size="sm"
-                  onClick={() =>
-                    setFilter({
-                      tags: selected
-                        ? query.tags.filter((name) => name !== tag.name)
-                        : [...query.tags, tag.name],
-                    })
-                  }
-                >
-                  #{tag.name} ({tag.count})
-                </Button>
-              );
-            })}
 
             {isFiltered ? (
               <Button variant="ghost" size="sm" onClick={clearFilters}>

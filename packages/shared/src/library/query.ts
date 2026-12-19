@@ -54,14 +54,6 @@ const matchesQuery = (
     if (!searchKey(document.title).includes(searchKey(query.q))) return false;
   }
 
-  // Every listed tag must be present. Tags narrow; a document carrying only one
-  // of two selected tags is not a match, which is what makes selecting a second
-  // tag useful rather than merely different.
-  if (query.tags.length > 0) {
-    const owned = new Set(document.tags);
-    if (!query.tags.every((tag) => owned.has(tag))) return false;
-  }
-
   // "Matches a document with ANY version in this language" (§7). A document
   // read in both English and Spanish belongs under both.
   if (query.language !== undefined && query.language.length > 0) {
@@ -141,12 +133,10 @@ const compareBy = (
 export const facetsOf = (
   documents: readonly DocumentSummary[],
 ): DocumentFacets => {
-  const tags = new Map<string, number>();
   const languages = new Map<string, number>();
   let favoriteCount = 0;
 
   for (const document of documents) {
-    for (const tag of document.tags) tags.set(tag, (tags.get(tag) ?? 0) + 1);
     for (const code of document.languageCodes) {
       languages.set(code, (languages.get(code) ?? 0) + 1);
     }
@@ -154,9 +144,6 @@ export const facetsOf = (
   }
 
   return {
-    tags: [...tags.entries()]
-      .map(([name, count]) => ({ name, count }))
-      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
     languages: [...languages.entries()]
       .map(([code, count]) => ({ code, count }))
       .sort((a, b) => b.count - a.count || a.code.localeCompare(b.code)),

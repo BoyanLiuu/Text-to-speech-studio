@@ -29,7 +29,6 @@ export const useLibraryQuery = () => {
   const query: DocumentQuery = useMemo(() => {
     const raw = {
       q: searchParams.get("q") ?? undefined,
-      tags: searchParams.getAll("tags"),
       language: searchParams.get("language") ?? undefined,
       status: searchParams.get("status") ?? undefined,
       // Raw string, so the schema decides. Reading it as `=== "true"` made any
@@ -73,7 +72,6 @@ export const useLibraryQuery = () => {
         params.set("q", merged.q);
       // Repeated parameters, not a comma-joined value, so a tag containing a
       // comma cannot split into two.
-      merged.tags.forEach((tag) => params.append("tags", tag));
       if (merged.language !== undefined)
         params.set("language", merged.language);
       if (merged.status !== undefined) params.set("status", merged.status);
@@ -120,7 +118,6 @@ export const useLibraryQuery = () => {
     () =>
       write({
         q: undefined,
-        tags: [],
         language: undefined,
         status: undefined,
         favorite: undefined,
@@ -131,7 +128,6 @@ export const useLibraryQuery = () => {
 
   const isFiltered =
     (query.q !== undefined && query.q.length > 0) ||
-    query.tags.length > 0 ||
     query.language !== undefined ||
     query.status !== undefined ||
     query.favorite !== undefined;
@@ -143,7 +139,6 @@ export const useLibraryQuery = () => {
 export const libraryQueryToSearch = (query: DocumentQuery): string => {
   const params = new URLSearchParams();
   if (query.q !== undefined && query.q.length > 0) params.set("q", query.q);
-  query.tags.forEach((tag) => params.append("tags", tag));
   if (query.language !== undefined) params.set("language", query.language);
   if (query.status !== undefined) params.set("status", query.status);
   if (query.favorite !== undefined) {

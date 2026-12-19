@@ -45,11 +45,6 @@ export const DocumentRow = ({ document }: { document: DocumentSummary }) => {
           {version?.durationMs != null ? (
             <span>· {formatDuration(version.durationMs)}</span>
           ) : null}
-          {document.tags.map((tag) => (
-            <Badge key={tag} variant="outline" className="text-[10px]">
-              {tag}
-            </Badge>
-          ))}
         </div>
       </div>
 
