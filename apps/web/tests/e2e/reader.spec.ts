@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SESSION_KEY } from "../../src/mocks/keys";
+import { closeReaderOptions, openReaderOptions } from "./reader-options";
 
 /**
  * The reader, against the one recording that has real matching audio.
@@ -168,7 +169,9 @@ test("turning the word highlight off clears it and leaves the sentence", async (
     .poll(() => highlighted(page, "readalong-word"), { timeout: 5_000 })
     .not.toBeNull();
 
+  await openReaderOptions(page);
   await page.getByLabel("Highlight the word").uncheck();
+  await closeReaderOptions(page);
   await expect
     .poll(() => highlighted(page, "readalong-word"), { timeout: 5_000 })
     .toBeNull();
@@ -200,7 +203,11 @@ test("a simulated recording says it has nothing to play", async ({ page }) => {
   await page.goto("/read/ver_spanish_lucia");
 
   await expect(page.getByText("This recording was simulated")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Play" })).toHaveCount(0);
+  // The transport is present, so this reader is laid out like every other one,
+  // and inert, so it cannot look like it plays. The invariant is unchanged and
+  // is the second assertion: there is no audio element to play.
+  await expect(page.getByRole("button", { name: "Play" })).toBeDisabled();
+  await expect(page.getByLabel("Position")).toBeDisabled();
   await expect(page.getByTestId("reader-audio")).toHaveCount(0);
 });
 
@@ -246,7 +253,9 @@ test("changing a highlight toggle mid-playback does not freeze the loop", async 
     .poll(() => highlighted(page, "readalong-word"), { timeout: 10_000 })
     .not.toBe("Reading");
 
+  await openReaderOptions(page);
   await page.getByLabel("Highlight the sentence").uncheck();
+  await closeReaderOptions(page);
   const afterToggle = await highlighted(page, "readalong-word");
 
   // Still advancing, on its own, after the thing it paints was rebuilt.
@@ -355,6 +364,7 @@ test("reading preferences survive a reload", async ({ page }) => {
   // describes the screen in front of it, not the person signed in.
   await openFixture(page);
 
+  await openReaderOptions(page);
   await page.getByLabel("Serif").check();
   await page.getByLabel("Text size").selectOption("24");
   await page.getByLabel("Line length").selectOption("960");
@@ -363,6 +373,7 @@ test("reading preferences survive a reload", async ({ page }) => {
   await page.reload();
   await expect(page.getByText(/181 words timed/)).toBeVisible();
 
+  await openReaderOptions(page);
   await expect(page.getByLabel("Serif")).toBeChecked();
   await expect(page.getByLabel("Text size")).toHaveValue("24");
   await expect(page.getByLabel("Line length")).toHaveValue("960");
@@ -391,10 +402,13 @@ test("scrolling hands control back to the reader, and a seek takes it again", as
 
 test("auto-follow can be turned off and stays off", async ({ page }) => {
   await openFixture(page);
+  await openReaderOptions(page);
   await page.getByLabel("Scroll to keep up").uncheck();
   await page.reload();
   await expect(page.getByText(/181 words timed/)).toBeVisible();
+  await openReaderOptions(page);
   await expect(page.getByLabel("Scroll to keep up")).not.toBeChecked();
+  await closeReaderOptions(page);
 
   // With it off, scrolling raises no notice: there is nothing to suspend.
   await page.getByRole("button", { name: "Play" }).click();
@@ -466,12 +480,17 @@ test("a scroll made with following switched off does not resurface", async ({
   // cleared when it was switched back on, so a scroll made while the feature was
   // off waited to announce itself the moment it was switched on.
   await openFixture(page);
+  await openReaderOptions(page);
   await page.getByLabel("Scroll to keep up").uncheck();
+  // Closed before touching the document: the panel is modal, so Play and the
+  // wheel would land on its overlay.
+  await closeReaderOptions(page);
 
   await page.getByRole("button", { name: "Play" }).click();
   await page.mouse.wheel(0, 400);
   await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
 
+  await openReaderOptions(page);
   await page.getByLabel("Scroll to keep up").check();
   await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
 });
@@ -490,6 +509,7 @@ test("switching following off and on again clears a suspension", async ({
   await page.mouse.wheel(0, 400);
   await expect(page.getByText("Scrolling is yours for now")).toBeVisible();
 
+  await openReaderOptions(page);
   await page.getByLabel("Scroll to keep up").uncheck();
   await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
   await page.getByLabel("Scroll to keep up").check();
@@ -605,4 +625,32 @@ test("following again catches up within the same sentence", async ({
   await expect
     .poll(() => page.evaluate(() => window.scrollY), { timeout: 6_000 })
     .not.toBe(scrolledTo);
+});
+
+test("the options trigger stays reachable at the foot of the document", async ({
+  page,
+}) => {
+  // The whole point of the panel. Downloads and preferences were two sections
+  // below the text, so changing the text size meant scrolling past the entire
+  // document and scrolling back. A trigger that scrolled away with the header
+  // would have moved the same fault one screen along.
+  await openFixture(page);
+
+  const trigger = page.getByRole("button", {
+    name: "Downloads and reading preferences",
+  });
+  // Neither section is in the page any more.
+  await expect(page.getByLabel("Highlight the word")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Everything (.zip)" }),
+  ).toHaveCount(0);
+
+  await page.mouse.wheel(0, 20_000);
+  await expect(trigger).toBeInViewport();
+
+  await trigger.click();
+  await expect(page.getByLabel("Highlight the word")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Everything (.zip)" }),
+  ).toBeVisible();
 });

@@ -3,7 +3,6 @@
 import {
   estimateRequestSchema,
   estimateResponseSchema,
-  voiceCatalogSchema,
   type EstimateResponse,
   type VoiceCatalog,
 } from "@readalong/shared/contracts";
@@ -23,8 +22,9 @@ import {
 } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
-import { apiGet, apiPost } from "@/lib/api-client";
+import { apiPost } from "@/lib/api-client";
 import { preferenceKey } from "@/mocks/keys";
+import { voiceCatalogQuery } from "./catalog-query";
 
 /**
  * Choosing a voice, and seeing what the generation would cost.
@@ -78,6 +78,7 @@ export const VoicePanel = ({
   voiceId,
   onVoiceChange,
   onLanguageChange,
+  onEstimateChange,
 }: {
   /** Raw editor text. Counted on the server, not here. */
   text: string;
@@ -86,18 +87,19 @@ export const VoicePanel = ({
   voiceId: string | null;
   onVoiceChange: (voiceId: string) => void;
   onLanguageChange: (language: string | undefined) => void;
+  /**
+   * The current estimate, reported upward so the editor can price its Generate
+   * button.
+   *
+   * The query stays here — it is keyed on the debounced text and the chosen
+   * voice, both of which this component owns. Lifting the query would move that
+   * keying into a component with no reason to know about it; lifting only the
+   * answer costs one callback.
+   */
+  onEstimateChange?: (estimate: EstimateResponse | null) => void;
 }) => {
   const catalog = useQuery<VoiceCatalog>({
-    queryKey: ["voices", language ?? "all"],
-    queryFn: ({ signal }) =>
-      apiGet(
-        `/api/v1/voices${language === undefined ? "" : `?language=${encodeURIComponent(language)}`}`,
-        voiceCatalogSchema,
-        { signal },
-      ),
-    // The catalog is effectively static — ARCHITECTURE §8 says to cache voice
-    // metadata, and it does not change between page views.
-    staleTime: 60 * 60 * 1000,
+    ...voiceCatalogQuery(language),
     // Keeps the previous catalog mounted while a new language loads. Without
     // it, changing the filter put the query back into `isPending`, which
     // unmounted the very `<select>` the user was operating — losing focus on
@@ -172,6 +174,30 @@ export const VoicePanel = ({
       ),
     enabled: effectiveVoiceId !== null && debouncedText.trim().length > 0,
   });
+
+  // Reported after render rather than during it, and only when the value
+  // actually changes — calling a parent's setter mid-render is what turns a
+  // shared estimate into a render loop.
+  const reported = estimate.data ?? null;
+  useEffect(() => {
+    onEstimateChange?.(reported);
+  }, [onEstimateChange, reported]);
+
+  /**
+   * Choose the first voice when nobody has chosen one.
+   *
+   * Without this, a first-time reader has no voice selected, which means no
+   * estimate, which means the editor's Generate button cannot state a price —
+   * and pressing it saved the document without generating anything, silently.
+   * "Pick a voice" is also a decision most people have no opinion about on a
+   * first visit; offering a sensible one and letting it be changed is better
+   * than requiring an answer.
+   */
+  const firstAvailable = catalog.data?.voices[0]?.id ?? null;
+  useEffect(() => {
+    if (voiceId === null && firstAvailable !== null)
+      onVoiceChange(firstAvailable);
+  }, [firstAvailable, onVoiceChange, voiceId]);
 
   return (
     <Card className="h-fit">

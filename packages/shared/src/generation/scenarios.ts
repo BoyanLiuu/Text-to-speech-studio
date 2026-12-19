@@ -150,15 +150,6 @@ export const SCENARIO_SCHEDULES: Record<GenerationScenario, ScenarioSchedule> =
     },
   };
 
-/** Human-readable label for a development-only scenario control. */
-export const SCENARIO_LABELS: Record<GenerationScenario, string> = {
-  success: "Succeeds",
-  "long-running": "Takes a while",
-  "partial-failure": "Audio only (timings fail)",
-  "confirmed-failure": "Fails outright",
-  "ambiguous-outcome": "Outcome unknown",
-};
-
 /**
  * Admission refusals. Not scenarios a job *has* — a job that was refused does
  * not exist, which is the point: no reservation is taken and no concurrency
@@ -166,9 +157,3 @@ export const SCENARIO_LABELS: Record<GenerationScenario, string> = {
  */
 export const ADMISSION_REFUSALS = ["quota", "storage", "connection"] as const;
 export type AdmissionRefusal = (typeof ADMISSION_REFUSALS)[number];
-
-export const REFUSAL_LABELS: Record<AdmissionRefusal, string> = {
-  quota: "Refused: not enough allowance",
-  storage: "Refused: storage full",
-  connection: "Refused: cannot reach the service",
-};

@@ -65,20 +65,60 @@ const openUntouched = async (page: Page) => {
 };
 
 /**
- * Start a generation and wait until the server has accepted it.
+ * Start a generation from the panel and wait until the server has accepted it.
  *
  * The wait is not politeness: navigating while the POST is in flight cancels
  * it, and the job is never created at all.
+ *
+ * This is the only lifecycle the UI can ask for. The panel sends no scenario,
+ * and the handler reads its absence as the success schedule.
  */
-const generate = async (page: Page, scenario: string) => {
-  await page.getByLabel("Simulate").selectOption(scenario);
-  await page.getByRole("button", { name: "Generate", exact: true }).click();
+const generate = async (page: Page) => {
+  await page.getByRole("button", { name: /^Generate (for|with) / }).click();
   await expect(page.getByText("Started")).toBeVisible();
+};
+
+/**
+ * Start a generation on a schedule the UI cannot ask for.
+ *
+ * Every state in the flow inventory still has to be reachable deliberately, and
+ * MSW answers from the service worker, so `page.route` cannot stub these
+ * endpoints and the scenario has to be *requested*. With the `Simulate` control
+ * gone, the request comes from a `fetch` the worker answers exactly as it
+ * answers the panel's — the route `refuse` has always taken.
+ *
+ * The reload afterwards is what the click used to give for free: a job created
+ * behind the page's back is not in its query cache, and polling only starts
+ * once the page knows something is running.
+ */
+const simulate = async (page: Page, scenario: string) => {
+  const accepted = await page.evaluate(async (requested) => {
+    const response = await fetch("/api/v1/generations", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        documentId: "doc_untitled_draft",
+        voiceId: "Joanna",
+        scenario: requested,
+      }),
+    });
+    return response.status;
+  }, scenario);
+  // Loudly, rather than leaving a later assertion to time out against a job
+  // that was never created.
+  expect(accepted, `POST /generations refused ${scenario}`).toBe(202);
+  await page.reload();
+  // And wait for the worker to claim the reloaded page, the same way
+  // `openUntouched` does. A `reload` resolves on `load`, which can be before MSW
+  // is answering again: a `fetch` issued in that window reaches the Next.js
+  // server instead and comes back as the HTML of a 404 page, which fails as
+  // "Unexpected token '<'" rather than as anything to do with generation.
+  await expect(page.getByText("Generate a recording")).toBeVisible();
 };
 
 test("a generation can be started and is watchable", async ({ page }) => {
   await openUntouched(page);
-  await generate(page, "success");
+  await generate(page);
   await page.getByRole("button", { name: "Watch it" }).click();
 
   await expect(
@@ -92,7 +132,7 @@ test("a running job survives navigating away and back", async ({ page }) => {
   // started, so leaving the page does not pause it and returning does not
   // restart it — which is the whole point of a durable job.
   await openUntouched(page);
-  await generate(page, "long-running");
+  await simulate(page, "long-running");
 
   await page.goto("/library");
   await page.goto("/jobs");
@@ -108,7 +148,7 @@ test("a successful generation finishes without being watched", async ({
   page,
 }) => {
   await openUntouched(page);
-  await generate(page, "success");
+  await generate(page);
 
   await page.goto("/jobs");
   await expect(
@@ -126,7 +166,7 @@ test("a partial failure keeps the stage that worked and retries only the other",
 }) => {
   // D015. Discarding the successful stage would mean paying for it again.
   await openUntouched(page);
-  await generate(page, "partial-failure");
+  await simulate(page, "partial-failure");
 
   await page.goto("/jobs");
   await expect(
@@ -149,7 +189,7 @@ test("an unknown outcome offers no retry, and says why", async ({ page }) => {
   // The state most systems refuse to model. A disabled button would provoke
   // "why can I not retry this" and not answer it.
   await openUntouched(page);
-  await generate(page, "ambiguous-outcome");
+  await simulate(page, "ambiguous-outcome");
 
   await page.goto("/jobs");
   await expect(
@@ -181,7 +221,7 @@ test("the server refuses a retry of an unknown outcome even if asked directly", 
   // The UI is not the authorization boundary. A client that asked anyway must
   // not be able to pay for the same synthesis twice.
   await openUntouched(page);
-  await generate(page, "ambiguous-outcome");
+  await simulate(page, "ambiguous-outcome");
   await page.goto("/jobs");
   await expect(
     page.getByRole("heading", { name: "Jobs", level: 1 }),
@@ -211,7 +251,7 @@ test("a confirmed failure can be retried and then succeeds", async ({
   page,
 }) => {
   await openUntouched(page);
-  await generate(page, "confirmed-failure");
+  await simulate(page, "confirmed-failure");
 
   await page.goto("/jobs");
   await expect(
@@ -270,7 +310,7 @@ test("asking twice for the same recording is a cache hit, not a second charge", 
   await page.goto("/documents/doc_spanish_news");
   await clearJobs(page);
 
-  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await page.getByRole("button", { name: /^Generate (for|with) / }).click();
 
   await expect(page.getByText("This already exists")).toBeVisible();
   await expect(page.getByText(/nothing was charged/)).toBeVisible();
@@ -322,20 +362,23 @@ test("two at once is the limit, and it says so", async ({ page }) => {
   // `goto` resolves. Waiting for the panel to render is waiting for the worker.
   await openUntouched(page);
 
+  // Three *different* voices. The same voice twice is a duplicate and is
+  // refused before the at-once count is ever consulted, so repeating one voice
+  // would assert the concurrency message against a duplicate refusal.
   const third = await page.evaluate(async () => {
-    const start = () =>
+    const start = (voiceId: string) =>
       fetch("/api/v1/generations", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           documentId: "doc_untitled_draft",
-          voiceId: "Joanna",
+          voiceId,
           scenario: "long-running",
         }),
       });
-    await start();
-    await start();
-    const response = await start();
+    await start("Joanna");
+    await start("Matthew");
+    const response = await start("Ivy");
     const body = (await response.json()) as { error: { code: string } };
     return {
       status: response.status,
@@ -358,7 +401,7 @@ test("a finished generation stops being money that is reserved", async ({
   // consumed, shrinking the allowance for good — until admission refused work
   // that had completed minutes earlier.
   await openUntouched(page);
-  await generate(page, "success");
+  await generate(page);
 
   await page.goto("/jobs");
   await expect(page.getByText("Nothing is running.")).toBeVisible({
@@ -384,7 +427,7 @@ test("a recording the app generated is itself a cache hit next time", async ({
   // asking for byte-identical output was admitted and charged a second time.
   // Only the seeded documents could ever produce a hit.
   await openUntouched(page);
-  await generate(page, "success");
+  await generate(page);
 
   await page.goto("/jobs");
   await expect(page.getByText("Nothing is running.")).toBeVisible({
@@ -393,7 +436,7 @@ test("a recording the app generated is itself a cache hit next time", async ({
 
   await page.goto("/documents/doc_untitled_draft");
   await expect(page.getByText("Generate a recording")).toBeVisible();
-  await page.getByRole("button", { name: "Generate", exact: true }).click();
+  await page.getByRole("button", { name: /^Generate (for|with) / }).click();
 
   await expect(page.getByText("This already exists")).toBeVisible();
   await expect(page.getByText(/nothing was charged/)).toBeVisible();
@@ -406,7 +449,7 @@ test("retrying the same stage twice costs the same both times", async ({
   // each retry cost half as much again as the one before it for identical work
   // — and demanded that much of the remaining allowance before permitting it.
   await openUntouched(page);
-  await generate(page, "confirmed-failure");
+  await simulate(page, "confirmed-failure");
 
   await page.goto("/jobs");
   await expect(page.getByText("Failed").first()).toBeVisible({
@@ -478,4 +521,136 @@ test("a retried POST replays instead of starting a second job", async ({
 
   expect(outcome.sameJob).toBe(true);
   expect(outcome.jobCount).toBe(1);
+});
+
+test("a document being generated does not tell you to generate", async ({
+  page,
+}) => {
+  // A job has no recording until it finishes, so the empty state used to render
+  // *while a generation ran* and advise "choose a voice and generate one" — the
+  // thing the reader had just done. Arriving straight from the editor's Generate
+  // button made it worse: no confirmation, and a page telling you to start what
+  // you had already started.
+  await openUntouched(page);
+  await simulate(page, "long-running");
+
+  await expect(page.getByText("A recording is being made")).toBeVisible();
+  await expect(page.getByText("No recordings yet")).toHaveCount(0);
+  await expect(page.getByText(/Choose a voice and generate one/)).toHaveCount(
+    0,
+  );
+});
+
+test("the document page fills in by itself when a recording finishes", async ({
+  page,
+}) => {
+  // It never noticed before: you generated, nothing appeared, and a manual
+  // reload was the only way to see the result.
+  await openUntouched(page);
+  await generate(page);
+
+  await expect(page.getByText("A recording is being made")).toBeVisible();
+  // No reload, no navigation — the list fills in on its own.
+  await expect(page.getByText("A recording is being made")).toHaveCount(0, {
+    timeout: 25_000,
+  });
+  await expect(
+    page.getByRole("button", { name: /Delete the/ }).first(),
+  ).toBeVisible();
+});
+
+test("the same voice cannot be asked for twice while it is running", async ({
+  page,
+}) => {
+  // The cache matches *finished* recordings, so it cannot catch this: a running
+  // job has produced no version to match. Without the gate, a second press
+  // admitted a second job, took a second reservation, and left two identical
+  // recordings charged twice.
+  await openUntouched(page);
+  await simulate(page, "long-running");
+
+  const button = page.getByRole("button", {
+    name: /Already being made with Joanna/,
+  });
+  await expect(button).toBeVisible();
+  await expect(button).toBeDisabled();
+  // A disabled control that only restates its own state answers nothing.
+  await expect(page.getByText(/Choose another voice/)).toBeVisible();
+});
+
+test("a second voice can still be generated while the first runs", async ({
+  page,
+}) => {
+  // The reason the gate is per voice rather than "something is running". Two
+  // voices of the same text is a real thing to want; the same voice twice never
+  // is.
+  await openUntouched(page);
+  await simulate(page, "long-running");
+  await expect(
+    page.getByRole("button", { name: /Already being made with Joanna/ }),
+  ).toBeDisabled();
+
+  // One click, not two. Choosing a voice used to mean pressing Change first.
+  await page.getByRole("radio", { name: /^Matthew/ }).check();
+
+  const generateMatthew = page.getByRole("button", {
+    name: /^Generate (for|with) /,
+  });
+  await expect(generateMatthew).toBeEnabled();
+  await generateMatthew.click();
+  await expect(page.getByText("Started")).toBeVisible();
+});
+
+test("the server refuses a duplicate even if asked directly", async ({
+  page,
+}) => {
+  // The panel is not the authorization boundary. A client that asked anyway
+  // must not be able to pay twice for the same synthesis.
+  await openUntouched(page);
+  await simulate(page, "long-running");
+
+  const outcome = await page.evaluate(async () => {
+    const reserved = async () => {
+      const body = (await (await fetch("/api/v1/usage")).json()) as {
+        synthesis: { reservedMicrodollars: number };
+      };
+      return body.synthesis.reservedMicrodollars;
+    };
+    const before = await reserved();
+    const response = await fetch("/api/v1/generations", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        documentId: "doc_untitled_draft",
+        voiceId: "Joanna",
+      }),
+    });
+    const body = (await response.json()) as { error: { code: string } };
+    return {
+      status: response.status,
+      code: body.error.code,
+      before,
+      after: await reserved(),
+    };
+  });
+
+  expect(outcome.status).toBe(409);
+  expect(outcome.code).toBe("DUPLICATE_IN_FLIGHT");
+  // The claim the message makes: nothing was reserved.
+  expect(outcome.after).toBe(outcome.before);
+});
+
+test("the document page prices the generation it is offering", async ({
+  page,
+}) => {
+  // It used to offer "Generate with Joanna" and no figure, so the same decision
+  // cost a stated amount in the editor and an unstated one here. The voice
+  // picker it now shares with the editor brings the estimate with it.
+  await openUntouched(page);
+
+  await expect(page.getByText("Billed characters")).toBeVisible();
+  await expect(page.getByText("Reserved")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Generate for \$/ }),
+  ).toBeEnabled();
 });

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { SESSION_KEY } from "../../src/mocks/keys";
+import { openReaderOptions } from "./reader-options";
 
 /**
  * The public surfaces: the landing page, the gallery and a demo.
@@ -71,14 +72,13 @@ test("the demo offers downloads but no way to generate", async ({ page }) => {
   // The exports are safe — they are the files that shipped with the build.
   await page.goto("/demo/reading-along");
   await expect(page.getByText(/181 words timed/)).toBeVisible();
+  await openReaderOptions(page);
 
   await expect(page.getByRole("button", { name: "Text" })).toBeEnabled();
   await expect(
     page.getByRole("button", { name: "Everything (.zip)" }),
   ).toBeEnabled();
-  await expect(
-    page.getByRole("button", { name: "Generate", exact: true }),
-  ).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Generate/ })).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(
     0,
   );

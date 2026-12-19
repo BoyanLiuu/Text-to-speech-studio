@@ -8,6 +8,8 @@ import {
   type AudioVersion,
   type DocumentDetail as DocumentDetailDto,
 } from "@readalong/shared/contracts";
+import { isRunningJobStatus } from "@readalong/shared/domain";
+import { POLLING } from "@readalong/shared/limits";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -37,7 +39,7 @@ import { apiDelete, apiGet, apiPatch } from "@/lib/api-client";
 import { formatBytes, formatTimestamp } from "@/lib/format";
 import { GeneratePanel } from "./generate-panel";
 import { OutdatedNotice, VersionList } from "./version-list";
-import { readLastVoice } from "@/features/editor/voice-panel";
+import { readLastVoice } from "@/features/voice/voice-panel";
 
 /**
  * One document: its recordings, its text, and what has happened to it (D021).
@@ -62,6 +64,22 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
       apiGet(`/api/v1/documents/${documentId}`, documentDetailSchema, {
         signal,
       }),
+    /**
+     * Poll while something is generating, and stop the moment nothing is.
+     *
+     * Without this the page never noticed a job finishing: you generated, the
+     * recording appeared nowhere, and a manual reload was the only way to see
+     * it. Same rule and same interval as the jobs screen — `isRunningJobStatus`
+     * rather than "not terminal", because an unresolved outcome is neither and
+     * polling cannot advance it.
+     */
+    refetchInterval: (query) => {
+      const activity = query.state.data?.activity;
+      if (activity === undefined) return false;
+      return activity.some((job) => isRunningJobStatus(job.status))
+        ? POLLING.activeJobsIntervalMs
+        : false;
+    },
   });
 
   const patch = useMutation({
@@ -145,6 +163,14 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
   }
 
   const { document, currentText, versions, activity } = detail.data;
+  /**
+   * The jobs working on this document right now.
+   *
+   * Two things read it: the recording list, which says one is being made, and
+   * the generate panel, which refuses to start a second in a voice already
+   * running. Derived once rather than filtered twice.
+   */
+  const running = activity.filter((job) => isRunningJobStatus(job.status));
   const outdated = versions.filter(
     (version) => version.compatibility === "OUTDATED",
   ).length;
@@ -240,22 +266,20 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
         <TabsContent value="versions" className="mt-4 space-y-4">
           <GeneratePanel
             documentId={documentId}
+            currentText={currentText}
             suggestedVoiceId={versions[0]?.voiceId ?? readLastVoice()}
             languageCode={document.languageCodes[0] ?? null}
+            busyVoiceIds={running.map((job) => job.voiceId)}
           />
           <VersionList
             versions={versions}
             deletingId={deletingId}
+            generating={running.length}
             onDelete={(version) => setConfirming({ kind: "version", version })}
           />
         </TabsContent>
 
         <TabsContent value="overview" className="mt-4 space-y-2">
-          <p className="text-muted-foreground text-xs">
-            The document&rsquo;s current text. Recordings are bound to the text
-            as it was when each was made, so editing this does not change any of
-            them.
-          </p>
           <div className="max-h-[32rem] overflow-y-auto rounded-md border p-4">
             <p className="whitespace-pre-wrap text-sm leading-relaxed">
               {currentText}

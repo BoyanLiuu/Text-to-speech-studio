@@ -59,7 +59,7 @@ test("a document you wrote shows your text, not fixture filler", async ({
   const written = "The tide went out at dawn, and the harbour emptied.";
   await page.getByLabel("Title").fill("Quiet harbour");
   await page.getByLabel("Text").fill(written);
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
 
   await expect(page).toHaveURL(/\/documents\/doc_/);
   await page.getByRole("tab", { name: "Text" }).click();
@@ -182,18 +182,13 @@ test("a recording that cannot play says so and offers no reader link", async ({
     page.getByText("Audio only — no word highlighting"),
   ).toBeVisible();
   // Audio-only is still playable, so the link is live; timings-only would not be.
-  await expect(page.getByRole("link", { name: "Read along" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Listen" })).toBeVisible();
 });
 
-test("the text tab shows the current text and explains the binding", async ({
-  page,
-}) => {
+test("the text tab shows the current text", async ({ page }) => {
   await openMeditations(page);
   await page.getByRole("tab", { name: "Text" }).click();
 
-  await expect(
-    page.getByText(/editing this does not change any of them/),
-  ).toBeVisible();
   await expect(page.getByText(/Meditations, Book II\./).first()).toBeVisible();
 });
 

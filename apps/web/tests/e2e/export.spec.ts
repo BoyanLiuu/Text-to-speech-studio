@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { unzipSync } from "fflate";
 import { SESSION_KEY } from "../../src/mocks/keys";
+import { openReaderOptions } from "./reader-options";
 
 /**
  * Exports, against the one recording with real matching audio.
@@ -28,6 +29,9 @@ const openReader = async (page: Page) => {
   await expect(page.getByText(/181 words timed/)).toBeVisible();
   // The duration gates the subtitle exports, so wait for it rather than racing.
   await expect(page.getByText("1:34")).toBeVisible();
+  // The download buttons live in the reader's options panel now, not at the
+  // foot of the page.
+  await openReaderOptions(page);
 };
 
 /**
@@ -244,6 +248,7 @@ test("a recording with no assets offers only its text, and says why", async ({
   await signIn(page);
   await page.goto("/read/ver_spanish_lucia");
   await expect(page.getByText("This recording was simulated")).toBeVisible();
+  await openReaderOptions(page);
 
   await expect(page.getByRole("button", { name: "Text" })).toBeEnabled();
   await expect(page.getByRole("button", { name: "Audio" })).toBeDisabled();

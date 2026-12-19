@@ -40,6 +40,16 @@ export type ReaderPlayerProps = {
   readonly onSentenceStep: (delta: -1 | 1) => void;
   readonly onRate: (rate: number) => void;
   readonly sentenceCount: number;
+  /**
+   * There is nothing to play.
+   *
+   * A simulated recording has no audio file, and the player used to be left out
+   * entirely — so that reader ended mid-page where every other one has a
+   * transport, and the `pb-40` reserved for the bar framed an empty strip. The
+   * controls are rendered and inert instead: the same page, with the reason
+   * stated once at the top rather than by an absence at the bottom.
+   */
+  readonly disabled?: boolean;
 };
 
 export const ReaderPlayer = ({
@@ -50,11 +60,20 @@ export const ReaderPlayer = ({
   onSentenceStep,
   onRate,
   sentenceCount,
+  disabled = false,
 }: ReaderPlayerProps) => (
   <div
     // Read by the engine to work out how much of the viewport is readable; see
     // `followDelta`'s `bottomInset`.
     data-reader-player
+    // Named rather than left as a row of dead controls: a reader who tabs into
+    // this needs the reason, and the notice giving it is far above.
+    {...(disabled
+      ? {
+          role: "group" as const,
+          "aria-label": "Playback unavailable: this recording has no audio",
+        }
+      : {})}
     className="bg-background/95 fixed inset-x-0 bottom-0 border-t backdrop-blur"
     // The safe-area inset the reader layout exists to honour: without it the
     // controls sit under the home indicator on a phone and cannot be pressed.
@@ -72,7 +91,8 @@ export const ReaderPlayer = ({
           max={Math.max(1, state.durationMs)}
           value={Math.min(state.currentTimeMs, state.durationMs || 1)}
           onChange={(event) => onSeek(Number(event.target.value))}
-          className="accent-primary h-1.5 flex-1 cursor-pointer"
+          disabled={disabled}
+          className="accent-primary h-1.5 flex-1 cursor-pointer disabled:cursor-not-allowed"
         />
         <span className="text-muted-foreground w-12 font-mono text-xs tabular-nums">
           {formatClock(state.durationMs)}
@@ -84,7 +104,7 @@ export const ReaderPlayer = ({
           variant="ghost"
           size="icon"
           onClick={() => onSentenceStep(-1)}
-          disabled={sentenceCount === 0}
+          disabled={disabled || sentenceCount === 0}
           aria-label="Previous sentence"
         >
           <ChevronLeft />
@@ -93,6 +113,7 @@ export const ReaderPlayer = ({
           variant="ghost"
           size="icon"
           onClick={() => onNudge(-10_000)}
+          disabled={disabled}
           aria-label="Back ten seconds"
         >
           <RotateCcw />
@@ -100,6 +121,7 @@ export const ReaderPlayer = ({
         <Button
           size="icon"
           onClick={onTogglePlay}
+          disabled={disabled}
           aria-label={state.playing ? "Pause" : "Play"}
         >
           {state.playing ? <Pause /> : <Play />}
@@ -108,6 +130,7 @@ export const ReaderPlayer = ({
           variant="ghost"
           size="icon"
           onClick={() => onNudge(10_000)}
+          disabled={disabled}
           aria-label="Forward ten seconds"
         >
           <RotateCw />
@@ -116,7 +139,7 @@ export const ReaderPlayer = ({
           variant="ghost"
           size="icon"
           onClick={() => onSentenceStep(1)}
-          disabled={sentenceCount === 0}
+          disabled={disabled || sentenceCount === 0}
           aria-label="Next sentence"
         >
           <ChevronRight />
@@ -130,7 +153,8 @@ export const ReaderPlayer = ({
             id="reader-rate"
             value={state.rate}
             onChange={(event) => onRate(Number(event.target.value))}
-            className="border-input bg-background h-8 cursor-pointer rounded-md border px-2 text-xs"
+            disabled={disabled}
+            className="border-input bg-background h-8 cursor-pointer rounded-md border px-2 text-xs disabled:cursor-not-allowed"
           >
             {RATES.map((rate) => (
               <option key={rate} value={rate}>

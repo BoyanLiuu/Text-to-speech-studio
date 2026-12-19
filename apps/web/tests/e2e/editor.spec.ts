@@ -39,7 +39,7 @@ test("an empty editor shows no errors until you try to save", async ({
 
   await expect(page.getByText("This cannot be saved yet")).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
 
   await expect(page.getByText("This cannot be saved yet")).toBeVisible();
   await expect(page.getByText("Add some text to read.")).toBeVisible();
@@ -107,7 +107,7 @@ test("text over the limit is refused, and says by how much", async ({
   // rather than clicks, and the tap never lands on a button sitting below the
   // fold — the page scrolls perfectly well by hand, so this is the harness and
   // not the layout.
-  const save = page.getByRole("button", { name: "Save document" });
+  const save = page.getByRole("button", { name: "Save without audio" });
   await save.scrollIntoViewIfNeeded();
   await save.click();
 
@@ -132,7 +132,7 @@ test("invalid characters are refused and located", async ({ page }) => {
     textarea.dispatchEvent(new Event("input", { bubbles: true }));
   }, "broken \uD83D here");
 
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
 
   await expect(page.getByText(/cannot be synthesized/)).toBeVisible();
   await expect(
@@ -169,7 +169,7 @@ test("a valid document saves and opens its page", async ({ page }) => {
 
   await page.getByLabel("Title").fill("Meditations, Book II");
   await page.getByLabel("Text").fill("Begin at once to live.");
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
 
   // The server assigns the id, so the destination is only knowable afterwards.
   await expect(page).toHaveURL(/\/documents\/doc_[0-9a-f]{8}$/);
@@ -212,7 +212,7 @@ test("saving clears the draft so it is not offered again", async ({ page }) => {
   await page.getByLabel("Text").fill("Some text to read aloud.");
   await page.waitForTimeout(1_000);
 
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
   await expect(page).toHaveURL(/\/documents\//);
 
   await page.goto("/new", { waitUntil: "networkidle" });
@@ -238,7 +238,7 @@ test("saving within the debounce window does not resurrect the draft", async ({
   await page.getByLabel("Text").fill("Typed and saved at once.");
 
   // No wait — click inside the debounce window on purpose.
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
   await expect(page).toHaveURL(/\/documents\//);
 
   // Past when the stale timer would have fired.
@@ -353,7 +353,7 @@ test("a save error clears once the text is edited", async ({ page }) => {
   // stayed on screen, with `aria-invalid` still true, against a textarea that
   // had since been filled in.
   await openEditor(page);
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
   await expect(page.getByText("Add some text to read.")).toBeVisible();
 
   await page.getByLabel("Title").fill("Now valid");
@@ -401,7 +401,7 @@ test("a damaged title is named as damaged, not as missing", async ({
   }, "Smart \u0093quotes\u0094");
   await page.getByLabel("Text").fill("Valid body text.");
 
-  await page.getByRole("button", { name: "Save document" }).click();
+  await page.getByRole("button", { name: "Save without audio" }).click();
 
   await expect(
     page.getByText(
@@ -438,4 +438,122 @@ test("a draft does not cross between identities", async ({ page }) => {
   await page.goto("/new", { waitUntil: "networkidle" });
   await expect(page.getByText("Unsaved draft from this device")).toHaveCount(0);
   await expect(page.getByLabel("Text")).toHaveValue("");
+});
+
+test("the title fills itself from the text, until you touch it", async ({
+  page,
+}) => {
+  // The title was a required field you had to invent before the app would take
+  // your text — friction in the one place there should be none, since a paste
+  // usually carries its own name.
+  await openEditor(page);
+
+  await page
+    .getByLabel("Text")
+    .fill("Reading Along\n\nThe audio is the clock.");
+  await expect(page.getByLabel("Title")).toHaveValue("Reading Along");
+
+  // Following the text, not fixed at the first keystroke.
+  await page.getByLabel("Text").fill("A different opening\n\nBody.");
+  await expect(page.getByLabel("Title")).toHaveValue("A different opening");
+
+  // And it stops the moment the reader has an opinion.
+  await page.getByLabel("Title").fill("My own name for it");
+  await page.getByLabel("Text").fill("Something else entirely\n\nBody.");
+  await expect(page.getByLabel("Title")).toHaveValue("My own name for it");
+});
+
+test("clearing the text does not clear a title you typed", async ({ page }) => {
+  // An empty derivation must not be applied: deleting the text should not also
+  // delete the name.
+  await openEditor(page);
+  await page.getByLabel("Title").fill("Kept");
+  await page.getByLabel("Text").fill("Some text");
+  await page.getByLabel("Text").fill("");
+  await expect(page.getByLabel("Title")).toHaveValue("Kept");
+});
+
+test("the generate button names its price before you press it", async ({
+  page,
+}) => {
+  // The paid action is the primary one, so the cost belongs on the control
+  // rather than beside it. A primary button that spends money without saying
+  // how much is the thing this avoids.
+  await openEditor(page);
+  await page.getByLabel("Text").fill("A short piece of text to read aloud.");
+
+  await expect(
+    page.getByRole("button", { name: /^Generate for \$/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Save without audio" }),
+  ).toBeVisible();
+});
+
+test("generating from the editor saves and starts the job in one press", async ({
+  page,
+}) => {
+  // The whole point of the change: paste, one press, watching it generate —
+  // rather than save, navigate, choose the voice again, generate.
+  await openEditor(page);
+  await page.getByLabel("Text").fill("One press should be enough for this.");
+  await expect(
+    page.getByRole("button", { name: /^Generate for \$/ }),
+  ).toBeVisible();
+
+  await page.getByRole("button", { name: /^Generate for \$/ }).click();
+
+  // Landed on the document, with a job already running against it. Asserted
+  // through the API rather than the page: a job that has not finished has no
+  // recording yet, so the Recordings tab correctly shows none — which made an
+  // assertion there pass or fail on which tab was open rather than on whether
+  // anything was generating.
+  await expect(page).toHaveURL(/\/documents\/doc_[0-9a-f]{8}$/);
+  await expect(
+    page.getByRole("heading", { name: "One press should be enough for this." }),
+  ).toBeVisible();
+
+  await expect
+    .poll(
+      async () =>
+        page.evaluate(async () => {
+          const body = (await (
+            await fetch("/api/v1/jobs?limit=50")
+          ).json()) as {
+            items: { documentTitle: string }[];
+          };
+          return body.items.filter(
+            (job) =>
+              job.documentTitle === "One press should be enough for this.",
+          ).length;
+        }),
+      { timeout: 15_000 },
+    )
+    .toBe(1);
+});
+
+test("saving without audio leaves the document with no recording", async ({
+  page,
+}) => {
+  // The deferred path stays first-class: text you want to keep and voice later.
+  await openEditor(page);
+  await page.getByLabel("Text").fill("Saved now, heard another day.");
+  await page.getByRole("button", { name: "Save without audio" }).click();
+
+  await expect(page).toHaveURL(/\/documents\/doc_[0-9a-f]{8}$/);
+  await expect(page.getByText("No recordings yet")).toBeVisible();
+
+  // And nothing was *started* either. "No recordings yet" is true while a job is
+  // still running — a job has no recording until it finishes — so asserting only
+  // that would pass even if this button generated, which is the whole thing it
+  // must not do.
+  const jobs = await page.evaluate(async () => {
+    const body = (await (await fetch("/api/v1/jobs?limit=50")).json()) as {
+      items: { documentTitle: string }[];
+    };
+    return body.items.filter(
+      (job) => job.documentTitle === "Saved now, heard another day.",
+    ).length;
+  });
+  expect(jobs).toBe(0);
 });

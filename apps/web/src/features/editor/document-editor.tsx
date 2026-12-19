@@ -1,12 +1,16 @@
 "use client";
 
 import {
+  createGenerationRequestSchema,
+  createGenerationResponseSchema,
   createDocumentRequestSchema,
   createDocumentResponseSchema,
   type CreateDocumentResponse,
+  type EstimateResponse,
 } from "@readalong/shared/contracts";
-import { TEXT } from "@readalong/shared/limits";
+import { TEXT, formatMicrodollars } from "@readalong/shared/limits";
 import {
+  deriveTitle,
   describeIssue,
   describeProblem,
   problemIssues,
@@ -21,6 +25,7 @@ import {
   Loader2,
   RotateCcw,
   Save,
+  Sparkles,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
@@ -33,7 +38,7 @@ import { useSession } from "@/hooks/use-session";
 import { ApiRequestError, apiPost } from "@/lib/api-client";
 import { formatTimestamp } from "@/lib/format";
 import { MeasurementsReadout } from "./measurements-readout";
-import { VoicePanel, readLastVoice } from "./voice-panel";
+import { VoicePanel, readLastVoice } from "@/features/voice/voice-panel";
 import { ImportPanel, type ImportOutcome } from "./import/import-panel";
 import {
   describeWarning,
@@ -73,6 +78,17 @@ export const DocumentEditor = () => {
   const userId = session?.userId ?? null;
 
   const [title, setTitle] = useState("");
+  /**
+   * The last title this component derived from the text.
+   *
+   * How it tells its own suggestion from something the reader typed: while the
+   * title still equals what was derived, it keeps following the text; the first
+   * manual edit ends that for good. A plain "touched" flag would do the same
+   * until an import replaced both fields, after which it would be wrong in
+   * whichever direction it was last set.
+   */
+  const derivedTitleRef = useRef("");
+  const [estimate, setEstimate] = useState<EstimateResponse | null>(null);
   const [text, setText] = useState("");
   const [dismissed, setDismissed] = useState(false);
   const [restored, setRestored] = useState(false);
@@ -247,9 +263,54 @@ export const DocumentEditor = () => {
       savedRef.current = true;
       if (userId !== null) clearDraft(userId);
       void queryClient.invalidateQueries();
+
+      /**
+       * Generate, if that is what was asked for — then navigate either way.
+       *
+       * Deliberately *not* awaited before navigating: the document exists now,
+       * and its page is where the job belongs. A refusal — quota, concurrency,
+       * storage — surfaces there against a document that was saved, which is the
+       * honest outcome. The alternative, holding the editor until the provider
+       * answers, risks losing the text to a failure that has nothing to do with
+       * it.
+       */
+      if (intentRef.current === "generate" && voiceId !== null) {
+        generate.mutate({ documentId: response.document.id, voiceId });
+      }
       router.push(`/documents/${response.document.id}`);
     },
   });
+
+  /**
+   * The generation started from the editor.
+   *
+   * Errors are deliberately swallowed here: the reader has already been sent to
+   * the document page, where the job list and the generate panel report the real
+   * state. Surfacing a failure on a screen that has been navigated away from
+   * would be a message nobody sees, and a second message about the same event
+   * for anyone who navigates back.
+   */
+  const generate = useMutation({
+    mutationFn: ({
+      documentId,
+      voiceId: voice,
+    }: {
+      documentId: string;
+      voiceId: string;
+    }) =>
+      apiPost(
+        `/api/v1/generations`,
+        createGenerationRequestSchema.parse({ documentId, voiceId: voice }),
+        createGenerationResponseSchema,
+        { idempotencyKey: crypto.randomUUID() },
+      ),
+    onSettled: () => {
+      void queryClient.invalidateQueries();
+    },
+  });
+
+  /** Which button was pressed, read by `create`'s success handler. */
+  const intentRef = useRef<"save" | "generate">("save");
 
   /**
    * What the save button acts on. **Validated at click time, against the live
@@ -270,8 +331,29 @@ export const DocumentEditor = () => {
     DraftProblem[] | null
   >(null);
 
+  /**
+   * Set the text, and follow it with the title while the title is still ours.
+   *
+   * The title used to be a required field you filled before the app would take
+   * your text. A paste usually carries its own name — a first line, a heading —
+   * so this offers that as the default and gets out of the way the moment it is
+   * edited.
+   */
+  const applyText = (next: string) => {
+    setText(next);
+    if (title === derivedTitleRef.current) {
+      const derived = deriveTitle(next);
+      derivedTitleRef.current = derived;
+      // An empty derivation does not clear a title: deleting all the text should
+      // not also delete the name the reader may have typed over it.
+      if (derived.length > 0) setTitle(derived);
+    }
+  };
+
   const applyImport = (outcome: ImportOutcome) => {
-    setTitle(outcome.title ?? "");
+    const imported = outcome.title ?? deriveTitle(outcome.text);
+    derivedTitleRef.current = imported;
+    setTitle(imported);
     setText(outcome.text);
     setImportWarnings(outcome.warnings);
     setImportRejection(null);
@@ -283,7 +365,8 @@ export const DocumentEditor = () => {
     setDismissed(true);
   };
 
-  const attemptSave = () => {
+  const attemptSave = ({ thenGenerate }: { thenGenerate: boolean }) => {
+    intentRef.current = thenGenerate ? "generate" : "save";
     setSubmitted(true);
     const live = validateDraft(title, text);
     if (!live.ok) {
@@ -411,7 +494,7 @@ export const DocumentEditor = () => {
               id="document-text"
               value={text}
               onChange={(event) => {
-                setText(event.target.value);
+                applyText(event.target.value);
                 setSubmittedProblems(null);
               }}
               placeholder="Paste or type the text you want read aloud."
@@ -588,17 +671,48 @@ export const DocumentEditor = () => {
             </Alert>
           ) : null}
 
-          <div className="flex items-center gap-3">
-            <Button onClick={attemptSave} disabled={create.isPending}>
-              {create.isPending ? (
-                <Loader2 className="animate-spin" aria-hidden />
-              ) : (
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-3">
+              {/*
+                The paid action is the primary one, and it names its price.
+                Making the money press the quiet secondary button is the usual
+                way to be careful about it, and it is the wrong way: it hides the
+                cost rather than stating it. The figure on the control is what
+                makes a deliberate press deliberate.
+              */}
+              <Button
+                onClick={() => attemptSave({ thenGenerate: true })}
+                // A Generate button that cannot generate must not look pressable:
+                // without a voice it used to save the document and start nothing,
+                // which is the worst of both answers.
+                disabled={
+                  create.isPending || generate.isPending || voiceId === null
+                }
+              >
+                {create.isPending || generate.isPending ? (
+                  <Loader2 className="animate-spin" aria-hidden />
+                ) : (
+                  <Sparkles aria-hidden />
+                )}
+                {estimate === null
+                  ? "Generate"
+                  : `Generate for ${formatMicrodollars(estimate.reservedMicrodollars)}`}
+              </Button>
+
+              <Button
+                variant="outline"
+                onClick={() => attemptSave({ thenGenerate: false })}
+                disabled={create.isPending || generate.isPending}
+              >
                 <Save aria-hidden />
-              )}
-              Save document
-            </Button>
+                Save without audio
+              </Button>
+            </div>
+
             <p className="text-muted-foreground text-xs">
-              Saving stores the text. Generating speech is a separate step.
+              {estimate !== null && !estimate.affordable
+                ? "This is more than the allowance left this month, so generating will be refused — saving still works."
+                : "Saving keeps the text; generating also reserves the cost above. A reservation is the worst case, not a quote."}
             </p>
           </div>
         </div>
@@ -609,6 +723,7 @@ export const DocumentEditor = () => {
           voiceId={voiceId}
           onVoiceChange={setVoiceId}
           onLanguageChange={setLanguage}
+          onEstimateChange={setEstimate}
         />
       </div>
     </div>

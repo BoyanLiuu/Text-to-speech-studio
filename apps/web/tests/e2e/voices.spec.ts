@@ -152,12 +152,22 @@ test("the estimate appears once there is text and a voice", async ({
   ).toBeVisible();
 
   await page.getByLabel("Text").fill("a".repeat(1000));
+  // No voice to choose: the panel selects the first one so a first-time reader
+  // gets a price without having to form an opinion first.
   await page.getByRole("radio", { name: /Joanna/ }).check();
 
   await expect(page.getByText("Billed characters")).toBeVisible();
   await expect(page.getByText(/1,000 × 2 stages/)).toBeVisible();
   // 1000 characters × 4 microdollars × 2 stages = 8000 µ$ = $0.0080.
-  await expect(page.getByText("$0.0080")).toBeVisible();
+  //
+  // Twice: once in the panel's reserved row, once on the Generate button. The
+  // button states the price because it is the control that spends it, and a
+  // primary action that costs money without saying how much is the thing that
+  // arrangement exists to avoid.
+  await expect(page.getByText("$0.0080")).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "Generate for $0.0080" }),
+  ).toBeVisible();
 });
 
 test("the estimate explains that the text is billed twice", async ({
@@ -203,9 +213,10 @@ test("text too long for the provider is refused for length, not budget", async (
   await expect(page.getByText(/Split it into sections/)).toBeVisible();
 });
 
-test("the estimate asks nothing until both inputs exist", async ({ page }) => {
-  // The estimate endpoint is on the paid path's preview. Calling it with no
-  // voice would be a request that cannot produce an answer.
+test("the estimate asks nothing until there is text", async ({ page }) => {
+  // The estimate endpoint is on the paid path's preview, and an empty editor
+  // cannot produce an answer. The voice half of this used to be the other gate;
+  // the panel now selects one by default, so text is what remains.
   const estimateCalls: string[] = [];
   page.on("request", (request) => {
     if (request.url().includes("/api/v1/generations/estimate")) {
@@ -214,12 +225,13 @@ test("the estimate asks nothing until both inputs exist", async ({ page }) => {
   });
 
   await openEditor(page);
-  await page.getByLabel("Text").fill("Text without a voice chosen.");
+  await expect(page.getByRole("radio", { name: /Joanna/ })).toBeChecked();
   await page.waitForTimeout(500);
 
+  // A voice but no text: still nothing asked.
   expect(estimateCalls).toEqual([]);
 
-  await page.getByRole("radio", { name: /Joanna/ }).check();
+  await page.getByLabel("Text").fill("Text with a voice already chosen.");
   await expect(page.getByText("Billed characters")).toBeVisible();
   expect(estimateCalls.length).toBeGreaterThan(0);
 });

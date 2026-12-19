@@ -34,19 +34,48 @@ export const VersionList = ({
   versions,
   onDelete,
   deletingId,
+  generating,
 }: {
   versions: AudioVersion[];
   onDelete: (version: AudioVersion) => void;
   /** The version currently being removed, for the pending state. */
   deletingId: string | null;
+  /**
+   * Generations in flight for this document.
+   *
+   * A job has no recording until it finishes, so without this the empty state
+   * rendered *while a generation was running* and advised the reader to "choose
+   * a voice and generate one" — the thing they had just done. Arriving here
+   * straight from the editor's Generate button made it worse: no confirmation,
+   * and a page telling you to start what you had already started.
+   */
+  generating: number;
 }) => {
   if (versions.length === 0) {
     return (
       <div className="rounded-md border border-dashed px-6 py-10 text-center">
-        <p className="text-sm font-medium">No recordings yet</p>
-        <p className="text-muted-foreground mt-1 text-sm">
-          Choose a voice and generate one. The text stays as it is either way.
-        </p>
+        {generating > 0 ? (
+          <>
+            <p className="flex items-center justify-center gap-2 text-sm font-medium">
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              {generating === 1
+                ? "A recording is being made"
+                : `${generating} recordings are being made`}
+            </p>
+            <p className="text-muted-foreground mt-1 text-sm">
+              It carries on if you leave this page. This list fills in by itself
+              when it finishes.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-sm font-medium">No recordings yet</p>
+            <p className="text-muted-foreground mt-1 text-sm">
+              Choose a voice and generate one. The text stays as it is either
+              way.
+            </p>
+          </>
+        )}
       </div>
     );
   }
@@ -129,12 +158,12 @@ export const VersionList = ({
                 {playable && !pending ? (
                   <Link href={`/read/${version.id}`}>
                     <Headphones aria-hidden />
-                    Read along
+                    Listen
                   </Link>
                 ) : (
                   <span>
                     <Headphones aria-hidden />
-                    Read along
+                    Listen
                   </span>
                 )}
               </Button>

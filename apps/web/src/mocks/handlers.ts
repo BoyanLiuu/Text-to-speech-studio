@@ -150,6 +150,7 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   QUOTA_EXCEEDED: 409,
   STORAGE_EXCEEDED: 409,
   CONCURRENCY_EXCEEDED: 409,
+  DUPLICATE_IN_FLIGHT: 409,
   PAYLOAD_TOO_LARGE: 413,
   VALIDATION_FAILED: 422,
   RATE_LIMITED: 429,
@@ -172,6 +173,9 @@ const RETRYABLE_BY_CODE: Record<ApiErrorCode, boolean> = {
   QUOTA_EXCEEDED: false,
   STORAGE_EXCEEDED: false,
   CONCURRENCY_EXCEEDED: true,
+  // Retryable, but not immediately: the answer changes once the job in flight
+  // settles, and then it is a cache hit rather than a second charge.
+  DUPLICATE_IN_FLIGHT: true,
   PAYLOAD_TOO_LARGE: false,
   VALIDATION_FAILED: false,
   RATE_LIMITED: true,
@@ -1148,6 +1152,36 @@ export const handlers = [
      * that matters for money; this one is about simultaneous work.
      */
     const active = projected.filter((job) => isRunningJobStatus(job.status));
+
+    /**
+     * This exact recording is already being made.
+     *
+     * The cache above matches *finished* recordings, and a running job has
+     * produced none — there is nothing to match until it settles. So without
+     * this, pressing Generate twice admitted a second job, took a second
+     * reservation and ended with two identical recordings and two charges. The
+     * panel disables the button for the same reason, but the panel is not the
+     * authorization boundary: a client that asked anyway must not be able to
+     * pay twice for the same synthesis.
+     *
+     * Matched on document and voice, deliberately coarser than the cache, which
+     * also compares the snapshot. Two reasons. A seeded job's `snapshotHash` is
+     * a stand-in — the same fabrication `alignCurrentSnapshotHashes` exists to
+     * absorb — so comparing hashes would wave the fixture's in-flight job
+     * straight through. And the one case this refuses that the cache would not,
+     * where the text was edited while a job for the older text runs, is refused
+     * only until that job settles.
+     */
+    const duplicate = active.find(
+      (job) => job.documentId === documentId && job.voiceId === voiceId,
+    );
+    if (refuse === undefined && duplicate !== undefined) {
+      return errorResponse(
+        "DUPLICATE_IN_FLIGHT",
+        `${voice.name} is already making a recording of this document. Nothing was started, reserved or charged.`,
+      );
+    }
+
     if (
       refuse !== "quota" &&
       refuse !== "storage" &&

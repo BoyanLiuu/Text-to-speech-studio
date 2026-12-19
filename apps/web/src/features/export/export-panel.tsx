@@ -344,7 +344,9 @@ const ExportPanelInner = ({
     progress.stage === "handing-over";
 
   return (
-    <section className="mt-8 space-y-3 rounded-md border px-4 py-3">
+    // No frame of its own: it lives in the reader's options panel, which is the
+    // frame.
+    <section className="space-y-3">
       <h2 className="text-sm font-semibold">Download</h2>
 
       <div className="flex flex-wrap gap-2">

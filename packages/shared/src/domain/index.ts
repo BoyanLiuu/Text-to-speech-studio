@@ -166,6 +166,14 @@ export const API_ERROR_CODES = [
   "QUOTA_EXCEEDED",
   "STORAGE_EXCEEDED",
   "CONCURRENCY_EXCEEDED",
+  /**
+   * The same recording is already being made.
+   *
+   * Distinct from `CONCURRENCY_EXCEEDED`, which is about how many jobs may run
+   * at once: this one refuses a *duplicate* of work in flight, however few are
+   * running. Waiting is the remedy for both, but only one of them is a mistake.
+   */
+  "DUPLICATE_IN_FLIGHT",
   "PAYLOAD_TOO_LARGE",
   "VALIDATION_FAILED",
   "RATE_LIMITED",

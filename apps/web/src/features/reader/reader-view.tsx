@@ -12,13 +12,22 @@ import {
   type CompiledMarks,
 } from "@readalong/shared/reader";
 import { useQuery } from "@tanstack/react-query";
-import { FlaskConical, Info } from "lucide-react";
+import { FlaskConical, Info, SlidersHorizontal } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
+import { Separator } from "@/components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   parseBoolean,
@@ -491,209 +500,267 @@ export const ReaderView = ({ source }: { source: ReaderSource }) => {
       : resumePosition(savedProgress, state.durationMs);
 
   return (
-    <div className="mx-auto px-1 pb-40" style={{ maxWidth: `${measure}px` }}>
-      <header className="mb-6 space-y-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <h1 className="text-xl font-semibold tracking-tight">
-            {data.documentTitle}
-          </h1>
-          {data.synthetic ? (
-            <Badge variant="outline" className="gap-1 text-[10px]">
-              <FlaskConical className="size-3" aria-hidden />
-              LOCAL FIXTURE
-            </Badge>
-          ) : null}
-          {data.version.compatibility === "OUTDATED" ? (
-            <Badge variant="outline" className="text-[10px]">
-              EARLIER TEXT
-            </Badge>
-          ) : null}
-        </div>
-        <p className="text-muted-foreground text-xs">
-          {data.version.voiceId} · {paragraphs.length} paragraphs
-          {marks === null ? null : ` · ${marks.word.count} words timed`}
-        </p>
-        {source.kind === "api" ? (
-          <Button size="sm" variant="outline" asChild>
-            <Link href={`/documents/${data.documentId}`}>
-              Back to the document
-            </Link>
-          </Button>
-        ) : (
-          // The demo has no document behind it, and a visitor who is not signed
-          // in would land on the access gate for an id no account holds.
-          <Button size="sm" variant="outline" asChild>
-            <Link href="/demo">All demos</Link>
-          </Button>
-        )}
-      </header>
+    <Sheet>
+      <div className="mx-auto px-1 pb-40" style={{ maxWidth: `${measure}px` }}>
+        {/*
+        Sticky, not fixed, and not in the header.
 
-      {data.synthetic ? (
-        <Alert className="mb-6">
-          <FlaskConical aria-hidden />
-          <AlertTitle>Spoken by a local voice, not the provider</AlertTitle>
-          <AlertDescription>
-            This is the one recording in the prototype with real matching audio.
-            It was produced on a development machine, one word at a time, so
-            that every timing in it is <em>measured</em> rather than estimated —
-            which is what makes it worth checking the highlighting against. It
-            sounds clipped for the same reason.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {unavailable === null ? null : (
-        <Alert className="mb-6">
-          <Info aria-hidden />
-          <AlertTitle>{UNAVAILABLE_COPY[unavailable].title}</AlertTitle>
-          <AlertDescription>
-            {UNAVAILABLE_COPY[unavailable].body}
-          </AlertDescription>
-        </Alert>
-      )}
-
-      {data.version.compatibility === "OUTDATED" ? (
-        <Alert className="mb-6">
-          <Info aria-hidden />
-          <AlertTitle>
-            {data.snapshotIsExact
-              ? "This is the text as it was recorded"
-              : "The words below are not the words this recording says"}
-          </AlertTitle>
-          <AlertDescription>
-            {data.snapshotIsExact
-              ? "The document has been edited since. You are reading the snapshot this recording was made from, which is the only text it matches — nothing was overwritten."
-              : "The document has been edited since it was recorded, and the prototype stores no old snapshots — so this is the document's current text. D011 keeps the real snapshot from M05. Saying so is the point: a reader told this was the recorded text would read a mismatch as broken synchronization."}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {resumeAt === null || resumeDismissed ? null : (
-        <Alert className="mb-6">
-          <Info aria-hidden />
-          <AlertTitle>Picked up where you left off</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center gap-3">
-            <span>
-              Resumed at {formatClock(resumeAt)}. This is kept on this device
-              only — §5 has no cross-device sync, because syncing a playback
-              position needs a conflict story for two devices playing at once.
-            </span>
+        Downloads and preferences used to be two sections at the foot of the
+        page: to change the text size you scrolled past the whole document, and
+        to get back you scrolled up again. A trigger in the header would move
+        them within one reach of the start and out of reach of everywhere else,
+        which is the same fault one screen along. Sticky keeps it one press away
+        at any scroll position, and being in flow rather than fixed means it
+        cannot land on top of the public demo page's own top bar.
+      */}
+        <div className="bg-background/95 sticky top-0 z-20 -mx-1 mb-2 flex justify-end px-1 py-2 backdrop-blur">
+          <SheetTrigger asChild>
             <Button
-              size="sm"
               variant="outline"
-              onClick={() => {
-                seekTo(0);
-                setResumeDismissed(true);
-              }}
+              size="icon"
+              aria-label="Downloads and reading preferences"
+              title="Downloads and reading preferences"
             >
-              Start from the beginning
+              <SlidersHorizontal aria-hidden />
             </Button>
-          </AlertDescription>
-        </Alert>
-      )}
+          </SheetTrigger>
+        </div>
 
-      {followSuspended && autoFollow ? (
-        <Alert className="mb-6">
-          <Info aria-hidden />
-          <AlertTitle>Scrolling is yours for now</AlertTitle>
-          <AlertDescription className="flex flex-wrap items-center gap-3">
-            <span>
-              You scrolled or selected something, so the page has stopped
-              following the audio. Seeking anywhere hands it back.
-            </span>
-            <Button size="sm" variant="outline" onClick={resumeFollow}>
-              Follow again
+        <header className="mb-6 space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-xl font-semibold tracking-tight">
+              {data.documentTitle}
+            </h1>
+            {data.synthetic ? (
+              <Badge variant="outline" className="gap-1 text-[10px]">
+                <FlaskConical className="size-3" aria-hidden />
+                LOCAL FIXTURE
+              </Badge>
+            ) : null}
+            {data.version.compatibility === "OUTDATED" ? (
+              <Badge variant="outline" className="text-[10px]">
+                EARLIER TEXT
+              </Badge>
+            ) : null}
+          </div>
+          <p className="text-muted-foreground text-xs">
+            {data.version.voiceId} · {paragraphs.length} paragraphs
+            {marks === null ? null : ` · ${marks.word.count} words timed`}
+          </p>
+          {source.kind === "api" ? (
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/documents/${data.documentId}`}>
+                Back to the document
+              </Link>
             </Button>
-          </AlertDescription>
-        </Alert>
-      ) : null}
+          ) : (
+            // The demo has no document behind it, and a visitor who is not signed
+            // in would land on the access gate for an id no account holds.
+            <Button size="sm" variant="outline" asChild>
+              <Link href="/demo">All demos</Link>
+            </Button>
+          )}
+        </header>
 
-      {mediaError === null ? null : (
-        <Alert variant="destructive" className="mb-6">
-          <Info aria-hidden />
-          <AlertTitle>The audio could not be played</AlertTitle>
-          <AlertDescription>{mediaError}</AlertDescription>
-        </Alert>
-      )}
+        {data.synthetic ? (
+          <Alert className="mb-6">
+            <FlaskConical aria-hidden />
+            <AlertTitle>Spoken by a local voice, not the provider</AlertTitle>
+            <AlertDescription>
+              This is the one recording in the prototype with real matching
+              audio. It was produced on a development machine, one word at a
+              time, so that every timing in it is <em>measured</em> rather than
+              estimated — which is what makes it worth checking the highlighting
+              against. It sounds clipped for the same reason.
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-      <MarkHealth marks={marks} failed={marksText.isError} />
+        {unavailable === null ? null : (
+          <Alert className="mb-6">
+            <Info aria-hidden />
+            <AlertTitle>{UNAVAILABLE_COPY[unavailable].title}</AlertTitle>
+            <AlertDescription>
+              {UNAVAILABLE_COPY[unavailable].body}
+            </AlertDescription>
+          </Alert>
+        )}
 
-      <ReaderDocument
-        paragraphs={paragraphs}
-        registerParagraph={registerParagraph}
-        onSeekToOffset={handleSeekToOffset}
-        fontScale={fontScale}
-        serif={serif}
-      />
+        {data.version.compatibility === "OUTDATED" ? (
+          <Alert className="mb-6">
+            <Info aria-hidden />
+            <AlertTitle>
+              {data.snapshotIsExact
+                ? "This is the text as it was recorded"
+                : "The words below are not the words this recording says"}
+            </AlertTitle>
+            <AlertDescription>
+              {data.snapshotIsExact
+                ? "The document has been edited since. You are reading the snapshot this recording was made from, which is the only text it matches — nothing was overwritten."
+                : "The document has been edited since it was recorded, and the prototype stores no old snapshots — so this is the document's current text. D011 keeps the real snapshot from M05. Saying so is the point: a reader told this was the recorded text would read a mismatch as broken synchronization."}
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-      <ExportPanel
-        title={data.documentTitle}
-        languageCode={data.version.languageCode}
-        voiceId={data.version.voiceId}
-        synthetic={data.synthetic}
-        snapshotText={snapshotText}
-        audioUrl={data.audioUrl}
-        marksUrl={data.marksUrl}
-        marks={marks}
-        sentenceTexts={sentenceTexts}
-        // The asset's own duration, not the media element's. The element's is 0
-        // until `loadedmetadata` and stays 0 when decoding fails, which refused
-        // both subtitle formats for "the recording's length is not known" while
-        // the API had already returned it — and recorded the browser's rounded
-        // figure in the manifest when it did load.
-        durationMs={data.durationMs ?? state.durationMs}
-        assetBytes={data.version.sizeBytes}
-      />
+        {resumeAt === null || resumeDismissed ? null : (
+          <Alert className="mb-6">
+            <Info aria-hidden />
+            <AlertTitle>Picked up where you left off</AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              <span>
+                Resumed at {formatClock(resumeAt)}. This is kept on this device
+                only — §5 has no cross-device sync, because syncing a playback
+                position needs a conflict story for two devices playing at once.
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  seekTo(0);
+                  setResumeDismissed(true);
+                }}
+              >
+                Start from the beginning
+              </Button>
+            </AlertDescription>
+          </Alert>
+        )}
 
-      <ReaderSettings
-        showWord={showWord}
-        showSentence={showSentence}
-        autoFollow={autoFollow}
-        fontScale={fontScale}
-        measure={measure}
-        serif={serif}
-        onShowWord={setShowWord}
-        onShowSentence={setShowSentence}
-        onAutoFollow={(next) => {
-          setAutoFollow(next);
-          // Ticking it back on is the reader asking for following to work,
-          // which is the same statement a jump makes. Without this, a
-          // suspension from before it was switched off came back with it and
-          // the feature returned already broken.
-          if (next) resumeFollow();
-        }}
-        onFontScale={setFontScale}
-        onMeasure={setMeasure}
-        onSerif={setSerif}
-        highlightsSupported={supportsHighlights()}
-      />
+        {followSuspended && autoFollow ? (
+          <Alert className="mb-6">
+            <Info aria-hidden />
+            <AlertTitle>Scrolling is yours for now</AlertTitle>
+            <AlertDescription className="flex flex-wrap items-center gap-3">
+              <span>
+                You scrolled or selected something, so the page has stopped
+                following the audio. Seeking anywhere hands it back.
+              </span>
+              <Button size="sm" variant="outline" onClick={resumeFollow}>
+                Follow again
+              </Button>
+            </AlertDescription>
+          </Alert>
+        ) : null}
 
-      {data.audioUrl === null ? null : (
-        <>
-          {/*
-            No <track>. The subtitles this product exports are sentence timings
-            estimated from word starts, and §6 is explicit that they are "not
-            professionally timed closed captions" — shipping them as a caption
-            track would claim otherwise.
-          */}
+        {mediaError === null ? null : (
+          <Alert variant="destructive" className="mb-6">
+            <Info aria-hidden />
+            <AlertTitle>The audio could not be played</AlertTitle>
+            <AlertDescription>{mediaError}</AlertDescription>
+          </Alert>
+        )}
+
+        <MarkHealth marks={marks} failed={marksText.isError} />
+
+        {supportsHighlights() ? null : (
+          // In the body, not in the preferences panel it used to head. It is the
+          // answer to "why is nothing being highlighted", and an answer kept
+          // behind a button is not an answer.
+          <p className="text-muted-foreground mb-6 text-xs">
+            This browser cannot paint text highlights, so the words are not
+            marked as they are spoken. Playback and seeking are unaffected.
+          </p>
+        )}
+
+        <ReaderDocument
+          paragraphs={paragraphs}
+          registerParagraph={registerParagraph}
+          onSeekToOffset={handleSeekToOffset}
+          fontScale={fontScale}
+          serif={serif}
+        />
+
+        <SheetContent className="w-full gap-0 overflow-y-auto sm:max-w-md">
+          <SheetHeader className="border-b">
+            <SheetTitle className="text-base">
+              Downloads and preferences
+            </SheetTitle>
+            <SheetDescription>
+              Preferences apply to every recording on this device and are kept
+              between visits.
+            </SheetDescription>
+          </SheetHeader>
+
+          <div className="space-y-6 p-4">
+            <ExportPanel
+              title={data.documentTitle}
+              languageCode={data.version.languageCode}
+              voiceId={data.version.voiceId}
+              synthetic={data.synthetic}
+              snapshotText={snapshotText}
+              audioUrl={data.audioUrl}
+              marksUrl={data.marksUrl}
+              marks={marks}
+              sentenceTexts={sentenceTexts}
+              // The asset's own duration, not the media element's. The element's
+              // is 0 until `loadedmetadata` and stays 0 when decoding fails, which
+              // refused both subtitle formats for "the recording's length is not
+              // known" while the API had already returned it — and recorded the
+              // browser's rounded figure in the manifest when it did load.
+              durationMs={data.durationMs ?? state.durationMs}
+              assetBytes={data.version.sizeBytes}
+            />
+
+            <Separator />
+
+            <ReaderSettings
+              showWord={showWord}
+              showSentence={showSentence}
+              autoFollow={autoFollow}
+              fontScale={fontScale}
+              measure={measure}
+              serif={serif}
+              onShowWord={setShowWord}
+              onShowSentence={setShowSentence}
+              onAutoFollow={(next) => {
+                setAutoFollow(next);
+                // Ticking it back on is the reader asking for following to work,
+                // which is the same statement a jump makes. Without this, a
+                // suspension from before it was switched off came back with it and
+                // the feature returned already broken.
+                if (next) resumeFollow();
+              }}
+              onFontScale={setFontScale}
+              onMeasure={setMeasure}
+              onSerif={setSerif}
+            />
+          </div>
+        </SheetContent>
+
+        {data.audioUrl === null ? null : (
+          /*
+          No <track>. The subtitles this product exports are sentence timings
+          estimated from word starts, and §6 is explicit that they are "not
+          professionally timed closed captions" — shipping them as a caption
+          track would claim otherwise.
+        */
           <audio
             ref={attachAudio}
             src={data.audioUrl}
             preload="metadata"
             data-testid="reader-audio"
           />
-          <ReaderPlayer
-            state={state}
-            sentenceCount={marks?.sentence.count ?? 0}
-            onTogglePlay={togglePlay}
-            onSeek={seekTo}
-            onNudge={nudge}
-            onSentenceStep={stepSentence}
-            onRate={setRate}
-          />
-        </>
-      )}
-    </div>
+        )}
+
+        {/*
+        Rendered even with no audio, inert. Every reader is the same page: the
+        simulated one used to stop above the `pb-40` left for the bar, which
+        read as a layout fault rather than as the stated absence of a recording.
+        Every control guards against a missing element anyway, so nothing here
+        depends on the disabling to stay safe.
+      */}
+        <ReaderPlayer
+          state={state}
+          sentenceCount={marks?.sentence.count ?? 0}
+          onTogglePlay={togglePlay}
+          onSeek={seekTo}
+          onNudge={nudge}
+          onSentenceStep={stepSentence}
+          onRate={setRate}
+          disabled={data.audioUrl === null}
+        />
+      </div>
+    </Sheet>
   );
 };
 
@@ -763,7 +830,6 @@ const ReaderSettings = ({
   onFontScale,
   onMeasure,
   onSerif,
-  highlightsSupported,
 }: {
   showWord: boolean;
   showSentence: boolean;
@@ -777,17 +843,13 @@ const ReaderSettings = ({
   onFontScale: (next: number) => void;
   onMeasure: (next: number) => void;
   onSerif: (next: boolean) => void;
-  highlightsSupported: boolean;
 }) => (
-  <section className="mt-10 space-y-3 rounded-md border px-4 py-3">
+  // No frame of its own: it lives in a panel, which is the frame. The
+  // "this browser cannot paint highlights" notice that used to open this
+  // section is in the page body now — a caveat explaining why nothing is marked
+  // is worthless behind a button nobody has pressed.
+  <section className="space-y-3">
     <h2 className="text-sm font-semibold">Reading preferences</h2>
-
-    {highlightsSupported ? null : (
-      <p className="text-muted-foreground text-xs">
-        This browser cannot paint text highlights, so the words are not marked
-        as they are spoken. Playback and seeking are unaffected.
-      </p>
-    )}
 
     <div className="flex flex-wrap items-center gap-4">
       <label className="flex cursor-pointer items-center gap-2 text-sm">
