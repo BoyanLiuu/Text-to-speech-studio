@@ -1,0 +1,14 @@
+-- `_prisma_migrations` is a table in this schema too.
+--
+-- The previous migration covered the three tables the application owns and left
+-- Prisma's own bookkeeping uncovered, because that is the list the review named.
+-- The workspace rule says every table, and this is one: with RLS off, a leaked
+-- anon key could read this app's migration history and — worse — write to it,
+-- which is how you convince `prisma migrate` that applied migrations are missing
+-- and get offered a database reset.
+--
+-- Safe for the same reason as the others: `prisma migrate` connects as the role
+-- that owns the table, and an owner bypasses RLS while no policy exists for
+-- anyone else. A deploy role that could not get past this could not have
+-- created the table in the first place.
+ALTER TABLE "text_to_speech_studio"."_prisma_migrations" ENABLE ROW LEVEL SECURITY;

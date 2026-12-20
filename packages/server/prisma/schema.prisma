@@ -1,0 +1,156 @@
+// The database, introduced one milestone at a time.
+//
+// ARCHITECTURE §7 lists thirteen entities and says plainly: "Introduce tables
+// with feature milestones, not all upfront." This file therefore holds three.
+// Jobs, stages, attempts, the usage ledger and the outbox arrive with the
+// generation work they exist for, where their invariants can be tested by the
+// code that depends on them rather than guessed at now.
+//
+// Everything lives in the `text_to_speech_studio` schema, never `public`. The
+// Supabase project is shared with the other apps in this workspace — `paste`
+// and `nexdo` are already there — and the schema is the isolation boundary.
+// It also makes "the browser never talks to Supabase" structural rather than a
+// convention: PostgREST does not expose a non-public schema unless somebody
+// adds it in the dashboard.
+//
+// No connection URL here. Prisma 7 rejects `url` and `directUrl` in a
+// datasource block — both are hard validation errors and `directUrl` was
+// removed outright. Migrations read DIRECT_URL from `prisma.config.ts`; the
+// runtime gets DATABASE_URL through a driver adapter in `src/database`.
+//
+// What this file CANNOT express, and which therefore lives as hand-written SQL
+// in the migration: the snapshot immutability trigger. That is not decoration —
+// it is what turns D011 from a promise the application makes into something the
+// database refuses to break.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["text_to_speech_studio"]
+}
+
+/// A person who owns documents.
+///
+/// Phase 1 has two of these as `localStorage` keys — `user_mock_boyan` and the
+/// second mock identity — and M05 turns them into rows. Nothing about them is
+/// real yet: `clerkUserId` is nullable and unused until M09, because auth
+/// arriving later must not need a migration of its own.
+model User {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Unique Clerk subject, set at M09. The allowlist is enforced
+  /// independently of this column (§7): an account existing is not an account
+  /// being allowed in, and conflating them would make the allowlist a thing
+  /// you could get past by signing up.
+  clerkUserId String? @unique @map("clerk_user_id")
+
+  /// The phase-1 mock identity this row stands for, e.g. `user_mock_boyan`.
+  /// Dropped once Clerk is the only way in. It is unique so the mock cannot
+  /// accidentally create two rows for one identity and split a person's
+  /// documents between them.
+  mockIdentity String? @unique @map("mock_identity")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  documents Document[]
+
+  @@map("users")
+  @@schema("text_to_speech_studio")
+}
+
+/// A piece of text somebody intends to listen to.
+///
+/// `currentText` lives here rather than in a snapshot table of its own because
+/// it is mutable — it is what the editor edits. Snapshots are what recordings
+/// are bound to, and the difference between the two is the whole of D011.
+model Document {
+  id      String @id @default(uuid()) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  title String
+
+  /// The editable text, already normalized. The server recalculates the hash
+  /// rather than trusting a client-supplied one (FEATURE_ARCHITECTURE §2), and
+  /// both sides compute it with the same code in `packages/shared/src/text`.
+  currentText String @map("current_text")
+
+  /// SHA-256 of the canonical text. Not a unique column: two documents may
+  /// legitimately hold identical text, and the cache is scoped to one document
+  /// anyway.
+  currentTextHash String @map("current_text_hash") @db.Char(64)
+
+  /// Unicode code points, not UTF-16 length. The DTO says so and the column
+  /// has to mean the same thing, or the count shown while typing and the count
+  /// stored disagree for every emoji.
+  codePointCount Int @map("code_point_count")
+
+  favorite Boolean @default(false)
+
+  /// Soft deletion. §7 asks for a deletion status rather than a row that
+  /// vanishes, because accounting must survive the thing it accounts for —
+  /// "preserve accounting after asset removal; no broad cascade before S3
+  /// deletion".
+  deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  snapshots ContentSnapshot[]
+
+  /// Owner-scoped, with an id tie-break (§7: "stable pagination sort with ID
+  /// tie-break"). Without the tie-break, two documents saved in the same
+  /// millisecond can swap places between pages and one of them is never shown.
+  ///
+  /// `id` descending, matching the query. The first version left it ascending,
+  /// which looks harmless and is not: Postgres can walk an index forward or
+  /// backward, so `(updated_at DESC, id ASC)` serves either that or
+  /// `(updated_at ASC, id DESC)` — and the read is `ORDER BY updated_at DESC,
+  /// id DESC`, which is neither. The planner then sorts the owner's whole
+  /// document set, and the index justified above as the pagination tie-break
+  /// does not serve the ordering it was created for.
+  @@index([ownerId, updatedAt(sort: Desc), id(sort: Desc)])
+  @@map("documents")
+  @@schema("text_to_speech_studio")
+}
+
+/// The text exactly as some recording heard it.
+///
+/// Immutable once written, and enforced by a trigger rather than by care. A
+/// recording's marks are byte offsets into *this* text; edit it and every
+/// highlight in that recording silently points at the wrong word, which is the
+/// failure the reader can least afford.
+model ContentSnapshot {
+  id         String   @id @default(uuid()) @db.Uuid
+  documentId String   @map("document_id") @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  text String
+  hash String @db.Char(64)
+
+  /// Which normalization produced this text. Part of the uniqueness key
+  /// because the same source text normalized by a later version is a
+  /// *different* snapshot, and treating them as one would hand a recording the
+  /// offsets of the other.
+  normalizationVersion Int @map("normalization_version")
+
+  codePointCount Int @map("code_point_count")
+
+  /// UTF-8 bytes, which is what a speech provider counts positions in. Kept
+  /// alongside the code-point count because the two differ for any non-ASCII
+  /// text and the reader needs both to map one to the other.
+  byteCount Int @map("byte_count")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// §7's invariant: "unique document/hash/normalization version". Asking for
+  /// the same text twice returns the snapshot that exists instead of making a
+  /// second one, which is what lets the generation cache mean anything.
+  @@unique([documentId, hash, normalizationVersion])
+  @@map("content_snapshots")
+  @@schema("text_to_speech_studio")
+}

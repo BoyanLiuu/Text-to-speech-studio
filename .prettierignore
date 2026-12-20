@@ -9,3 +9,10 @@ apps/web/src/mocks/reading-along-text.ts
 apps/web/public/mockServiceWorker.js
 # Written by pnpm.
 pnpm-lock.yaml
+
+# Prisma's generated client. Gitignored too, but Prettier does not read
+# `.gitignore` — so without this the thousands of generated lines are inside
+# `format:check`'s scope. They are Prettier-clean at 7.10.1 by coincidence, and
+# the first Prisma release that formats differently would break `pnpm check` on
+# a file nobody wrote and nobody can fix.
+packages/server/src/generated/

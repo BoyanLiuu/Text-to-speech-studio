@@ -5,3 +5,23 @@ packages:
 # `apps/worker` (M06), `packages/server` (M05) and `infrastructure/cdk` (M09)
 # are not created yet. These globs already cover the first two, so adding them
 # is a `mkdir`, not a config change. See ARCHITECTURE.md §6 for the full layout.
+
+# Packages allowed to run install scripts. pnpm blocks them by default, and
+# Prisma cannot download its query engine without this — `pnpm add prisma`
+# fails outright with ERR_PNPM_IGNORED_BUILDS.
+#
+# The key has moved twice across pnpm versions: `package.json`'s
+# `pnpm.onlyBuiltDependencies`, then `onlyBuiltDependencies` here, now
+# `allowBuilds` here. Project 25's first deploy failed during `pnpm install` —
+# before compiling anything — because its allowlist sat in the old location,
+# unread. Verify against the pnpm version in use rather than from memory, and
+# note the failure only appears on a COLD install: a warm `node_modules` leaves
+# pnpm nothing to ask about, so it passes locally and breaks in CI.
+#
+# Everything not listed stays blocked. An install script runs arbitrary code
+# from a dependency at install time, which is the supply-chain surface pnpm is
+# closing; this is an allowlist and not a switch.
+allowBuilds:
+  prisma: true
+  "@prisma/client": true
+  "@prisma/engines": true

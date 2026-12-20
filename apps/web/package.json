@@ -14,10 +14,12 @@
     "msw:init": "msw init public --no-save"
   },
   "dependencies": {
+    "@readalong/server": "workspace:*",
     "@readalong/shared": "workspace:*",
     "@tanstack/react-query": "^5.108.7",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
+    "dotenv": "^18.0.10",
     "fflate": "^0.8.4",
     "geist": "^1.6.1",
     "lucide-react": "^1.91.0",
