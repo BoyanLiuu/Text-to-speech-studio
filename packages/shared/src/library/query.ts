@@ -4,6 +4,10 @@ import type {
   DocumentStatus,
   DocumentSummary,
 } from "../contracts/index";
+// The one definition. It used to be a private copy here, which meant the
+// browser's idea of a match and the stored key SQL compares could drift apart
+// silently — the exact failure the stored key exists to make impossible.
+import { searchKey } from "./keys";
 
 /**
  * Filtering, sorting and paging a library.
@@ -31,20 +35,6 @@ export const statusOf = (document: DocumentSummary): DocumentStatus => {
   if (version.capability === "FULL") return "ready";
   return "partial";
 };
-
-/**
- * Case- and accent-insensitive comparison key.
- *
- * NFD then stripping combining marks is what makes "cafe" find "café" — without
- * it, searching a multilingual library requires typing the accents, which is
- * exactly the audience this product is for. `toLocaleLowerCase` rather than
- * `toLowerCase` so Turkish dotless i behaves.
- */
-const searchKey = (value: string): string =>
-  value
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLocaleLowerCase();
 
 const matchesQuery = (
   document: DocumentSummary,

@@ -91,6 +91,27 @@ model Document {
 
   favorite Boolean @default(false)
 
+  /// Folded title, for the library's `q` filter.
+  ///
+  /// Written by `searchKey` from `packages/shared`, never by SQL. The filter
+  /// folds case and accents so that "cafe" finds "café", and `lower()` with the
+  /// `unaccent` extension is close to that rather than equal to it — a filter
+  /// that matches in the browser and not on the server, for one title in a
+  /// thousand, is a bug nobody reproduces. Comparing a key both sides compute
+  /// with the same function removes the question.
+  ///
+  /// Derived data that nothing recomputes: it is written in the same statement
+  /// as the title, or the document stays findable under its old name.
+  searchKey String @map("search_key")
+
+  /// Sort key reproducing `localeCompare(…, { sensitivity: "base", numeric: true })`.
+  ///
+  /// Accent- and case-blind, with digit runs zero-padded so "Chapter 2" precedes
+  /// "Chapter 10" under a plain byte comparison. The alternative was an ICU
+  /// collation with numeric ordering, and this database has 853 ICU collations
+  /// without `und-u-kn-true` among them.
+  titleSortKey String @map("title_sort_key")
+
   /// Soft deletion. §7 asks for a deletion status rather than a row that
   /// vanishes, because accounting must survive the thing it accounts for —
   /// "preserve accounting after asset removal; no broad cascade before S3
@@ -101,6 +122,7 @@ model Document {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   snapshots ContentSnapshot[]
+  versions  AudioVersion[]
 
   /// Owner-scoped, with an id tie-break (§7: "stable pagination sort with ID
   /// tie-break"). Without the tie-break, two documents saved in the same
@@ -114,6 +136,14 @@ model Document {
   /// document set, and the index justified above as the pagination tie-break
   /// does not serve the ordering it was created for.
   @@index([ownerId, updatedAt(sort: Desc), id(sort: Desc)])
+  /// Title ordering, owner-scoped, with the id tie-break.
+  ///
+  /// Declared here and not only in the migration. Prisma diffs the datamodel
+  /// against a replay of the migrations, and it TRACKS indexes — so an index
+  /// written by hand and left out of this file is one the next `migrate dev`
+  /// generates a `DROP INDEX` for. CHECK constraints and triggers are ignored by
+  /// that diff and are safe to leave in SQL alone; indexes are not.
+  @@index([ownerId, titleSortKey, id])
   @@map("documents")
   @@schema("text_to_speech_studio")
 }
@@ -147,10 +177,68 @@ model ContentSnapshot {
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
+  versions AudioVersion[]
+
   /// §7's invariant: "unique document/hash/normalization version". Asking for
   /// the same text twice returns the snapshot that exists instead of making a
   /// second one, which is what lets the generation cache mean anything.
   @@unique([documentId, hash, normalizationVersion])
   @@map("content_snapshots")
+  @@schema("text_to_speech_studio")
+}
+
+/// A recording of one snapshot in one voice.
+///
+/// Arrives now rather than with the generation work, because `GET /documents`
+/// cannot answer its own contract without it: `DocumentSummary` carries
+/// `languageCodes`, `audioVersionCount` and a `latestVersion`, and all three are
+/// properties of the recordings. A read route that returned empty arrays would
+/// be serving a shape the UI already knows how to misread.
+model AudioVersion {
+  id String @id @default(uuid()) @db.Uuid
+
+  /// Denormalized from the snapshot, so the library can be listed and filtered
+  /// without joining through to it. The snapshot is immutable, so this cannot
+  /// go stale — which is what makes the denormalization safe rather than a
+  /// liability.
+  documentId String   @map("document_id") @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  snapshotId String          @map("snapshot_id") @db.Uuid
+  snapshot   ContentSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  /// FULL or AUDIO_ONLY: what the validated assets allow, which is not the same
+  /// as what the job attempted. A recording whose word timings failed still
+  /// plays.
+  capability String
+
+  voiceId      String @map("voice_id")
+  languageCode String @map("language_code")
+
+  /// Null until the audio has been measured. Distinct from 0, which would claim
+  /// a recording of no length and silently refuse both subtitle exports.
+  durationMs Int? @map("duration_ms")
+
+  /// Summed from the recordings rather than held in a table of its own, per the
+  /// storage decision of 2026-12-16. `Asset` arrives with real files at M09, and
+  /// this becomes derived then.
+  sizeBytes Int @map("size_bytes")
+
+  /// Set while assets are being removed. The version stays listed and unusable
+  /// until removal is confirmed: the quota is released only after the delete is
+  /// verified, so a row that vanished optimistically would claim space had been
+  /// freed that may not have been.
+  deleting Boolean @default(false)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// NOT a column: `compatibility` is derived by comparing this version's
+  /// snapshot hash with the document's current text hash. Storing it would mean
+  /// every document edit had to rewrite every one of its versions, and any
+  /// missed write would leave a recording claiming to match text it does not.
+  ///
+  /// Listing a document's recordings, newest first.
+  @@index([documentId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("audio_versions")
   @@schema("text_to_speech_studio")
 }

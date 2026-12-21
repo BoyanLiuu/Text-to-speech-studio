@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { searchKey, titleSortKey } from "@readalong/shared/library";
 import { prisma } from "../src/database";
 
 /**
@@ -58,6 +59,8 @@ describe("the documents schema", () => {
       data: {
         ownerId: user.id,
         title: "Slice 1 round trip",
+        searchKey: searchKey("Slice 1 round trip"),
+        titleSortKey: titleSortKey("Slice 1 round trip"),
         currentText: text,
         currentTextHash: "a".repeat(64),
         codePointCount,
@@ -116,6 +119,8 @@ describe("the documents schema", () => {
       data: {
         ownerId: stranger.id,
         title: "Not yours",
+        searchKey: searchKey("Not yours"),
+        titleSortKey: titleSortKey("Not yours"),
         currentText: "Belongs to somebody else.",
         currentTextHash: "b".repeat(64),
         codePointCount: 25,
@@ -126,6 +131,113 @@ describe("the documents schema", () => {
       where: { ownerId: user.id, deletedAt: null },
     });
     expect(afterStranger.map((row) => row.id)).not.toContain(theirDocument.id);
+
+    // ---------------------------------------------------------------- keys
+    //
+    // The point of storing a folded key rather than folding in SQL: a search
+    // typed without accents finds a title that has them, because both sides ran
+    // the same function. `contains` on the key is the `LIKE '%…%'` the trigram
+    // index serves.
+    const accented = await prisma.document.create({
+      data: {
+        ownerId: user.id,
+        title: "Le Café de Paris",
+        searchKey: searchKey("Le Café de Paris"),
+        titleSortKey: titleSortKey("Le Café de Paris"),
+        currentText: "Un café, s'il vous plaît.",
+        currentTextHash: "c".repeat(64),
+        codePointCount: 25,
+      },
+    });
+
+    const foundWithoutAccents = await prisma.document.findMany({
+      where: {
+        ownerId: user.id,
+        searchKey: { contains: searchKey("cafe de") },
+      },
+    });
+    expect(foundWithoutAccents.map((row) => row.id)).toContain(accented.id);
+
+    // The claim `keys.ts` makes, checked against the column rather than against
+    // itself: ordering by `title_sort_key` in Postgres agrees with ordering by
+    // the same key in JavaScript. It did not, before the column was collated
+    // `C` — `"a-b"` and `"a_b"` came back in opposite orders, because
+    // `en_US.UTF-8` weights a hyphen and an underscore differently than their
+    // bytes do. Two titles in a thousand, which is the failure the stored key
+    // was introduced to prevent.
+    const collationProbes = ["a-b", "a_b", "a b", "Chapter 2", "Chapter 10"];
+    await prisma.document.createMany({
+      data: collationProbes.map((probe) => ({
+        ownerId: user.id,
+        title: probe,
+        searchKey: searchKey(probe),
+        titleSortKey: titleSortKey(probe),
+        currentText: probe,
+        currentTextHash: "d".repeat(64),
+        codePointCount: [...probe].length,
+      })),
+    });
+
+    const fromDatabase = await prisma.document.findMany({
+      where: { ownerId: user.id, title: { in: collationProbes } },
+      orderBy: [{ titleSortKey: "asc" }, { id: "asc" }],
+      select: { title: true },
+    });
+    const inJavaScript = [...collationProbes].sort((a, b) =>
+      Buffer.compare(
+        Buffer.from(titleSortKey(a), "utf8"),
+        Buffer.from(titleSortKey(b), "utf8"),
+      ),
+    );
+    expect(fromDatabase.map((row) => row.title)).toEqual(inJavaScript);
+
+    // ------------------------------------------------------------ recordings
+    const snapshotForVersion = await prisma.contentSnapshot.findFirstOrThrow({
+      where: { documentId: document.id },
+    });
+    const version = await prisma.audioVersion.create({
+      data: {
+        documentId: document.id,
+        snapshotId: snapshotForVersion.id,
+        capability: "FULL",
+        voiceId: "Joanna",
+        languageCode: "en-US",
+        durationMs: 94_100,
+        sizeBytes: 1_500_000,
+      },
+    });
+    expect(version.deleting).toBe(false);
+
+    // The CHECK the contract cannot enforce. Zod validates what leaves the
+    // server; this is what may enter the table.
+    await expect(
+      prisma.audioVersion.create({
+        data: {
+          documentId: document.id,
+          snapshotId: snapshotForVersion.id,
+          capability: "full",
+          voiceId: "Joanna",
+          languageCode: "en-US",
+          sizeBytes: 1,
+        },
+      }),
+    ).rejects.toThrow();
+
+    // Zero is not a short recording, it is a missing measurement — and NULL
+    // already says that. Two values for one state is what the CHECK refuses.
+    await expect(
+      prisma.audioVersion.create({
+        data: {
+          documentId: document.id,
+          snapshotId: snapshotForVersion.id,
+          capability: "FULL",
+          voiceId: "Joanna",
+          languageCode: "en-US",
+          durationMs: 0,
+          sizeBytes: 1,
+        },
+      }),
+    ).rejects.toThrow();
 
     // Deleting a document takes its snapshots with it. Asserted rather than
     // assumed, because `onDelete: Cascade` is declared in the schema and

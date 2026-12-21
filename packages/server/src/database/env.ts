@@ -50,18 +50,19 @@ const environmentSchema = z.object({
    * allowance away from whatever else is running, and the error surfaces over
    * there as `EMAXCONNSESSION`, reading like a connection leak in innocent code.
    *
-   * The empty string is treated as absent. `z.coerce.number()` turns `""` into
-   * `0`, which fails `.positive()` and throws at import — so a `.env` line left
-   * as `DATABASE_POOL_MAX=`, or an empty value in a deployment dashboard, took
-   * down every route rather than falling back to the documented default this
-   * variable is advertised as having.
+   * The empty string is treated as absent, and the `.default` sits INSIDE the
+   * pipe because that is the only place it fires. Wrapped around the outside it
+   * applies to the *input*, which for `DATABASE_POOL_MAX=` is `""` and not
+   * `undefined` — so the default was skipped, preprocess handed `undefined` to
+   * `z.coerce.number()`, and the result was `NaN`. The first attempt at this fix
+   * moved the error text from "expected positive" to "received NaN" and changed
+   * nothing else, while the comment above it claimed the case now fell back
+   * to 5.
    */
-  DATABASE_POOL_MAX: z
-    .preprocess(
-      (value) => (value === "" ? undefined : value),
-      z.coerce.number().int().positive().max(15),
-    )
-    .default(5),
+  DATABASE_POOL_MAX: z.preprocess(
+    (value) => (value === "" ? undefined : value),
+    z.coerce.number().int().positive().max(15).default(5),
+  ),
 });
 
 const parsed = environmentSchema.safeParse(process.env);
