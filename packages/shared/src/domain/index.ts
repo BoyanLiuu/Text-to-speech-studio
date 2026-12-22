@@ -154,6 +154,20 @@ export const LEDGER_EVENT_KINDS = [
 export type LedgerEventKind = (typeof LEDGER_EVENT_KINDS)[number];
 
 /**
+ * The header carrying a mock identity until Clerk arrives at M09.
+ *
+ * In `shared` because both halves need the same string and neither can import
+ * the other: the browser cannot pull in `@readalong/server` without dragging
+ * Prisma and `pg` into its bundle. A literal on each side is the same drift this
+ * file already removes for the error maps below — rename it on one side and
+ * every request silently becomes a 401.
+ *
+ * The header is only ever *honoured* when the server's own `MOCK_IDENTITY` flag
+ * is set. Naming it here grants nothing.
+ */
+export const MOCK_IDENTITY_HEADER = "x-mock-identity";
+
+/**
  * Error codes the UI branches on. The HTTP status alone is not enough: 409 is
  * both an idempotency conflict and a quota rejection, and those need different
  * screens. ARCHITECTURE.md §8.
@@ -183,3 +197,58 @@ export const API_ERROR_CODES = [
   "RETRY_NOT_ELIGIBLE",
 ] as const;
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
+
+/**
+ * The HTTP status each code answers with.
+ *
+ * Here rather than beside a handler because from M05 there are **two**
+ * implementations of `/api/v1` — the mock service worker and real route
+ * handlers over Prisma — and a client cannot be asked to care which one
+ * answered. A code that is 409 in one and 422 in the other is precisely the
+ * drift keeping the mock was supposed to risk and nothing else was supposed to
+ * allow.
+ */
+export const API_ERROR_STATUS: Record<ApiErrorCode, number> = {
+  UNAUTHENTICATED: 401,
+  NOT_ALLOWED: 403,
+  NOT_FOUND: 404,
+  IDEMPOTENCY_CONFLICT: 409,
+  QUOTA_EXCEEDED: 409,
+  STORAGE_EXCEEDED: 409,
+  CONCURRENCY_EXCEEDED: 409,
+  DUPLICATE_IN_FLIGHT: 409,
+  PAYLOAD_TOO_LARGE: 413,
+  VALIDATION_FAILED: 422,
+  RATE_LIMITED: 429,
+  GENERATION_DISABLED: 503,
+  DELIVERY_DISABLED: 503,
+  DEPENDENCY_UNAVAILABLE: 503,
+  RETRY_NOT_ELIGIBLE: 409,
+};
+
+/**
+ * Whether trying again could succeed.
+ *
+ * The server's judgement, stated per code and not derived from the status.
+ * `QUOTA_EXCEEDED` and `IDEMPOTENCY_CONFLICT` are both 409 and differ here,
+ * which is the entire reason the field exists.
+ */
+export const API_ERROR_RETRYABLE: Record<ApiErrorCode, boolean> = {
+  UNAUTHENTICATED: false,
+  NOT_ALLOWED: false,
+  NOT_FOUND: false,
+  IDEMPOTENCY_CONFLICT: false,
+  QUOTA_EXCEEDED: false,
+  STORAGE_EXCEEDED: false,
+  CONCURRENCY_EXCEEDED: true,
+  // Retryable, but not immediately: the answer changes once the job in flight
+  // settles, and then it is a cache hit rather than a second charge.
+  DUPLICATE_IN_FLIGHT: true,
+  PAYLOAD_TOO_LARGE: false,
+  VALIDATION_FAILED: false,
+  RATE_LIMITED: true,
+  GENERATION_DISABLED: true,
+  DELIVERY_DISABLED: true,
+  DEPENDENCY_UNAVAILABLE: true,
+  RETRY_NOT_ELIGIBLE: false,
+};

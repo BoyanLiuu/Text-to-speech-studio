@@ -1,6 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "../generated/prisma/client";
-import { databaseEnv } from "./env";
+import { PrismaClient } from "../generated/prisma/client.ts";
+import { databaseEnv } from "./env.ts";
 
 /**
  * The one Prisma client.

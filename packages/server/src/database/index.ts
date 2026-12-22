@@ -6,4 +6,4 @@
  * boundary is enforced by where things are exported from, not by memory:
  * anything reachable from here reaches Postgres.
  */
-export { prisma } from "./client";
+export { prisma } from "./client.ts";

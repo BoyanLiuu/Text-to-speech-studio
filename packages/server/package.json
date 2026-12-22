@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./database": "./src/database/index.ts"
+    "./database": "./src/database/index.ts",
+    "./http": "./src/http/index.ts",
+    "./identity": "./src/identity/resolve.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
@@ -13,7 +15,8 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
-    "verify:db": "vitest run --config vitest.database.config.ts"
+    "verify:db": "vitest run --config vitest.database.config.ts",
+    "seed": "node --experimental-strip-types --env-file-if-exists=../../.env scripts/seed-identities.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",

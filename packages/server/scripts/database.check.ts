@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { searchKey, titleSortKey } from "@readalong/shared/library";
-import { prisma } from "../src/database";
+import { prisma } from "../src/database/index.ts";
 
 /**
  * Slice 1's evidence: the schema is real, and the invariants that protect a

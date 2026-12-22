@@ -26,6 +26,14 @@
 generator client {
   provider = "prisma-client"
   output   = "../src/generated/prisma"
+
+  // Explicit extensions on the generated client's own internal imports.
+  //
+  // By default it emits bundler-style `from "./enums"`, which Next resolves and
+  // plain Node does not — so anything importing this package outside a bundler
+  // dies with ERR_MODULE_NOT_FOUND inside generated code. M06's worker is a Node
+  // process, and the seed script already hit it.
+  importFileExtension = "ts"
 }
 
 datasource db {
@@ -47,6 +55,27 @@ model User {
   /// being allowed in, and conflating them would make the allowlist a thing
   /// you could get past by signing up.
   clerkUserId String? @unique @map("clerk_user_id")
+
+  /// What the identity menu shows. Both nullable, because both belong to the
+  /// identity provider and there is no provider until M09 — Clerk supplies them
+  /// then, and phase 1's seed fills them for the three mock identities. The
+  /// session route falls back to the identity string rather than inventing a
+  /// name, so a row without them is shabby and never wrong.
+  displayName String? @map("display_name")
+  email       String?
+
+  /// Whether this account may use the product at all.
+  ///
+  /// Separate from existing, and §7 is explicit that the allowlist is "enforced
+  /// independently": an account existing is not an account being allowed in, and
+  /// conflating them would make the allowlist something you get past by signing
+  /// up. D009 makes authenticated-but-not-allowlisted its own state, and phase 1
+  /// has a mock identity for exactly that case.
+  ///
+  /// Defaults to FALSE. A row created by any future code path — a Clerk webhook,
+  /// a repair script — is denied until something deliberately allows it, which
+  /// is the direction this default has to fail in.
+  allowlisted Boolean @default(false)
 
   /// The phase-1 mock identity this row stands for, e.g. `user_mock_boyan`.
   /// Dropped once Clerk is the only way in. It is unique so the mock cannot

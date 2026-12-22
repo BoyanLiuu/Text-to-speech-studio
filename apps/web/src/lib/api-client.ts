@@ -1,6 +1,12 @@
 import { apiErrorSchema, type ApiError } from "@readalong/shared/contracts";
-import type { ApiErrorCode } from "@readalong/shared/domain";
+import {
+  MOCK_IDENTITY_HEADER,
+  type ApiErrorCode,
+} from "@readalong/shared/domain";
 import type { z } from "zod";
+import { MOCK_IDENTITIES, isMockIdentityKey } from "@/mocks/identities";
+import { MOCK_API_ENABLED } from "@/mocks/enabled";
+import { activeIdentityKey } from "@/mocks/session";
 
 /**
  * The only way the browser talks to `/api/v1`. Every response is parsed through
@@ -43,6 +49,27 @@ export class ApiContractError extends Error {
   }
 }
 
+/**
+ * The mock identity, sent only when the mock API is NOT answering.
+ *
+ * With MSW running, the service worker intercepts every `/api/v1` call and
+ * reads the active identity from local storage itself, so the header is
+ * redundant. Without it — `pnpm dev:real` — the request reaches a route handler
+ * that has no other way to know who is calling until Clerk arrives at M09.
+ *
+ * Sending it grants nothing on its own: the server honours it only when its own
+ * `MOCK_IDENTITY` flag is set, and that flag is server-side and absent by
+ * default. The header name comes from `packages/shared` rather than being
+ * written out here, because a literal on each side is one rename away from
+ * every request silently becoming a 401.
+ */
+const mockIdentityHeader = (): Record<string, string> => {
+  if (MOCK_API_ENABLED) return {};
+  const key = activeIdentityKey();
+  if (key === null || !isMockIdentityKey(key)) return {};
+  return { [MOCK_IDENTITY_HEADER]: MOCK_IDENTITIES[key].userId };
+};
+
 const parseErrorBody = (status: number, payload: unknown): never => {
   const parsed = apiErrorSchema.safeParse(payload);
   if (parsed.success) throw new ApiRequestError(status, parsed.data);
@@ -58,7 +85,7 @@ export const apiGet = async <T extends z.ZodType>(
 ): Promise<z.infer<T>> => {
   const response = await fetch(path, {
     method: "GET",
-    headers: { accept: "application/json" },
+    headers: { accept: "application/json", ...mockIdentityHeader() },
     // Private responses are never stored. ARCHITECTURE.md §8.
     cache: "no-store",
     signal: init?.signal,

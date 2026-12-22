@@ -28,6 +28,8 @@ import {
   isRetryableStageState,
   isRunningJobStatus,
   isTerminalJobStatus,
+  API_ERROR_RETRYABLE,
+  API_ERROR_STATUS,
   type ApiErrorCode,
 } from "@readalong/shared/domain";
 import { queryDocuments } from "@readalong/shared/library";
@@ -142,49 +144,6 @@ const placeholderTextFor = (document: {
   return [...text].slice(0, document.codePointCount).join("");
 };
 
-const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
-  UNAUTHENTICATED: 401,
-  NOT_ALLOWED: 403,
-  NOT_FOUND: 404,
-  IDEMPOTENCY_CONFLICT: 409,
-  QUOTA_EXCEEDED: 409,
-  STORAGE_EXCEEDED: 409,
-  CONCURRENCY_EXCEEDED: 409,
-  DUPLICATE_IN_FLIGHT: 409,
-  PAYLOAD_TOO_LARGE: 413,
-  VALIDATION_FAILED: 422,
-  RATE_LIMITED: 429,
-  GENERATION_DISABLED: 503,
-  DELIVERY_DISABLED: 503,
-  DEPENDENCY_UNAVAILABLE: 503,
-  RETRY_NOT_ELIGIBLE: 409,
-};
-
-/**
- * `retryable` is the server's judgement and is stated per code, not derived
- * from the status. `QUOTA_EXCEEDED` and `IDEMPOTENCY_CONFLICT` are both 409 and
- * differ here, which is the whole reason the field exists.
- */
-const RETRYABLE_BY_CODE: Record<ApiErrorCode, boolean> = {
-  UNAUTHENTICATED: false,
-  NOT_ALLOWED: false,
-  NOT_FOUND: false,
-  IDEMPOTENCY_CONFLICT: false,
-  QUOTA_EXCEEDED: false,
-  STORAGE_EXCEEDED: false,
-  CONCURRENCY_EXCEEDED: true,
-  // Retryable, but not immediately: the answer changes once the job in flight
-  // settles, and then it is a cache hit rather than a second charge.
-  DUPLICATE_IN_FLIGHT: true,
-  PAYLOAD_TOO_LARGE: false,
-  VALIDATION_FAILED: false,
-  RATE_LIMITED: true,
-  GENERATION_DISABLED: true,
-  DELIVERY_DISABLED: true,
-  DEPENDENCY_UNAVAILABLE: true,
-  RETRY_NOT_ELIGIBLE: false,
-};
-
 const errorResponse = (
   code: ApiErrorCode,
   message: string,
@@ -195,11 +154,11 @@ const errorResponse = (
       code,
       message,
       requestId: requestId(),
-      retryable: RETRYABLE_BY_CODE[code],
+      retryable: API_ERROR_RETRYABLE[code],
       ...(details === undefined ? {} : { details }),
     },
   });
-  return HttpResponse.json(body, { status: STATUS_BY_CODE[code] });
+  return HttpResponse.json(body, { status: API_ERROR_STATUS[code] });
 };
 
 /**

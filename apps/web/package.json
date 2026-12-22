@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "msw:init": "msw init public --no-save"
+    "msw:init": "msw init public --no-save",
+    "dev:real": "NEXT_TELEMETRY_DISABLED=1 MOCK_IDENTITY=enabled next dev -H localhost -p 3044"
   },
   "dependencies": {
     "@readalong/server": "workspace:*",
