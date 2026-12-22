@@ -1,0 +1,355 @@
+import type {
+  DocumentQuery,
+  DocumentSummary,
+} from "@readalong/shared/contracts";
+import {
+  VERSION_CAPABILITIES,
+  type VersionCapability,
+} from "@readalong/shared/domain";
+import {
+  facetsOf,
+  searchKey,
+  type LibraryPage,
+} from "@readalong/shared/library";
+import { Prisma } from "../generated/prisma/client.ts";
+import { prisma } from "../database/index.ts";
+
+/**
+ * The library, as SQL.
+ *
+ * `queryDocuments` in `packages/shared` is the specification of what this
+ * endpoint means, and it was written against an in-memory array. Three of its
+ * rules do not survive the move unchanged, and each is answered here:
+ *
+ *  - **Search and title order** compare the stored `search_key` and
+ *    `title_sort_key`, both written by `packages/shared` and both
+ *    `COLLATE "C"`, so the database and the browser cannot disagree about what
+ *    matches or what sorts first.
+ *  - **Status** is not a column. It is derived from the newest recording and
+ *    from whether that recording's snapshot is still the document's current
+ *    text, so filtering by it needs the join below rather than a `WHERE` on a
+ *    field.
+ *  - **Facets** count the owner's whole collection, not the filtered page —
+ *    otherwise selecting a language leaves it showing its own count and every
+ *    other reading zero, and the control stops being usable for narrowing.
+ *
+ * ### What the mock never had to decide
+ *
+ * The mock stores `DocumentSummary` records with `languageCodes`,
+ * `audioVersionCount` and `latestVersion` already filled in, as fixture data.
+ * Nothing in phase 1 ever derived them, so three questions were open and are
+ * settled here:
+ *
+ *  - **"Latest" is newest by `created_at`, with the id as tie-break.** The same
+ *    ordering the rest of the project uses, for the same reason: two recordings
+ *    made in the same millisecond must not swap places between requests.
+ *  - **A version being deleted still counts.** §4 keeps it "listed and unusable
+ *    until removal is confirmed", because the quota is released only after the
+ *    delete is verified. A count that dropped the moment deletion began would
+ *    claim space had been freed that may not have been.
+ *  - **`languageCodes` is the distinct set across all of a document's
+ *    recordings**, not the newest one's. §7 wants a document read in English and
+ *    Spanish to appear under both.
+ */
+
+/**
+ * A search term as a LIKE *literal*, with the pattern language escaped out.
+ *
+ * `searchKey` folds case and accents and leaves `%`, `_` and `\` untouched,
+ * so an unescaped needle makes the user's query a pattern: measured against the
+ * real database, `?q=%` returned the owner's entire library where the
+ * specification returns nothing, and `?q=a_b` matched `a-b`, `a b` and `axb`.
+ * The spec is `String.includes`, which has no pattern language at all — so this
+ * was the two implementations answering the same URL differently, which is the
+ * one thing this slice exists to prevent.
+ *
+ * The backslash goes first, or escaping the others would escape its escape.
+ * Paired with `ESCAPE '\\'` at the call site, because Postgres's default
+ * escape character is already backslash but saying so makes the pairing
+ * explicit rather than inherited.
+ */
+const likeLiteral = (value: string): string =>
+  value.replace(/\\/gu, "\\\\").replace(/[%_]/gu, (char) => `\\${char}`);
+
+/** One row of the library query, before it becomes a DTO. */
+type LibraryRow = {
+  readonly id: string;
+  readonly title: string;
+  readonly code_point_count: number;
+  readonly favorite: boolean;
+  readonly created_at: Date;
+  readonly updated_at: Date;
+  readonly language_codes: string[];
+  readonly audio_version_count: bigint;
+  readonly latest_version_id: string | null;
+  readonly latest_capability: string | null;
+  readonly latest_voice_id: string | null;
+  readonly latest_duration_ms: number | null;
+  /** Whether the newest recording's snapshot is still the current text. */
+  readonly latest_is_current: boolean | null;
+};
+
+/**
+ * A capability the domain recognises, or a loud failure.
+ *
+ * The column carries a CHECK against the same four values, so this cannot fire
+ * unless the constraint and the enum have drifted — which they had, silently,
+ * until a migration widened the CHECK from two values to four. Throwing here
+ * makes the next such drift a 500 in a route handler rather than a cast that
+ * hands the UI a word it does not know.
+ */
+const capabilityOf = (value: string | null): VersionCapability => {
+  const known = VERSION_CAPABILITIES.find((candidate) => candidate === value);
+  if (known === undefined) {
+    throw new Error(
+      `audio_versions.capability holds an unknown value: ${value}`,
+    );
+  }
+  return known;
+};
+
+const toSummary = (row: LibraryRow): DocumentSummary => ({
+  id: row.id,
+  title: row.title,
+  codePointCount: row.code_point_count,
+  languageCodes: row.language_codes,
+  favorite: row.favorite,
+  // `bigint` from `count(*)`, and the DTO wants a number. Safe here in a way a
+  // blanket cast would not be: it is a count of one owner's documents.
+  audioVersionCount: Number(row.audio_version_count),
+  latestVersion:
+    row.latest_version_id === null
+      ? null
+      : {
+          id: row.latest_version_id,
+          capability: capabilityOf(row.latest_capability),
+          compatibility:
+            row.latest_is_current === true ? "CURRENT" : "OUTDATED",
+          voiceId: row.latest_voice_id ?? "",
+          durationMs: row.latest_duration_ms,
+        },
+  createdAt: row.created_at.toISOString(),
+  updatedAt: row.updated_at.toISOString(),
+});
+
+/**
+ * `ORDER BY` for the requested key, always with the id as tie-break.
+ *
+ * Built from a closed set rather than interpolated: `sort` and `direction` are
+ * already constrained by `documentQuerySchema`, and building SQL from request
+ * values is a habit that outlives the validation that made it safe.
+ */
+const orderBy = (
+  sort: DocumentQuery["sort"],
+  direction: DocumentQuery["direction"],
+): Prisma.Sql => {
+  const descending = direction === "desc";
+
+  // The tie-break keeps the requested direction, so reversing the sort reverses
+  // the whole order rather than leaving tied rows in the same relative place.
+  const tie = descending ? Prisma.sql`d.id DESC` : Prisma.sql`d.id ASC`;
+
+  switch (sort) {
+    case "created":
+      return descending
+        ? Prisma.sql`ORDER BY d.created_at DESC, ${tie}`
+        : Prisma.sql`ORDER BY d.created_at ASC, ${tie}`;
+    case "title":
+      return descending
+        ? Prisma.sql`ORDER BY d.title_sort_key DESC, ${tie}`
+        : Prisma.sql`ORDER BY d.title_sort_key ASC, ${tie}`;
+    case "duration":
+      // A document with no recording has no duration, and is treated as the
+      // shortest so that sorting by duration never hides it above the fold —
+      // those are the ones most likely to need attention. `-1` is the same
+      // stand-in `compareBy` uses.
+      return descending
+        ? Prisma.sql`ORDER BY COALESCE(latest.duration_ms, -1) DESC, ${tie}`
+        : Prisma.sql`ORDER BY COALESCE(latest.duration_ms, -1) ASC, ${tie}`;
+    case "updated":
+      return descending
+        ? Prisma.sql`ORDER BY d.updated_at DESC, ${tie}`
+        : Prisma.sql`ORDER BY d.updated_at ASC, ${tie}`;
+  }
+};
+
+export const queryLibrary = async (
+  ownerId: string,
+  query: DocumentQuery,
+): Promise<LibraryPage> => {
+  // Every row of this query is scoped to one owner, in both the page and the
+  // facets. The filter is the authorization, and it is repeated rather than
+  // factored out so that no path can be written that omits it.
+  const owner = Prisma.sql`d.owner_id = ${ownerId}::uuid AND d.deleted_at IS NULL`;
+
+  const search =
+    query.q === undefined || query.q.length === 0
+      ? Prisma.empty
+      : // BOTH sides folded, which is the whole point. The column holds
+        // `searchKey(title)`; comparing a raw term against it means "CHAPTER"
+        // matches nothing while "chapter" matches — caught by the differential
+        // check, which is the bug this design exists to prevent and which the
+        // first version of this line reintroduced by folding only the haystack.
+        //
+        // `contains` rather than a prefix match, per §7.
+        Prisma.sql`AND d.search_key LIKE ${`%${likeLiteral(searchKey(query.q))}%`} ESCAPE '\\'`;
+
+  const favorite =
+    query.favorite === undefined
+      ? Prisma.empty
+      : Prisma.sql`AND d.favorite = ${query.favorite}`;
+
+  const language =
+    query.language === undefined || query.language.length === 0
+      ? Prisma.empty
+      : // "Matches a document with ANY version in this language" (§7).
+        Prisma.sql`AND EXISTS (
+          SELECT 1 FROM "text_to_speech_studio"."audio_versions" v
+          WHERE v.document_id = d.id AND v.language_code = ${query.language}
+        )`;
+
+  const status =
+    query.status === undefined
+      ? Prisma.empty
+      : // `statusOf`'s order, and the order matters: outdated is checked before
+        // capability because a complete recording of text that has since been
+        // edited is misleading in a way a partial-but-current one is not.
+        Prisma.sql`AND (
+          CASE
+            WHEN latest.id IS NULL THEN 'none'
+            WHEN latest.is_current IS NOT TRUE THEN 'outdated'
+            WHEN latest.capability = 'FULL' THEN 'ready'
+            ELSE 'partial'
+          END
+        ) = ${query.status}`;
+
+  /**
+   * The joins and filters, composed once and used by both queries below.
+   *
+   * There are two, because `total` cannot ride on the paged rows. The first
+   * version took it from `COUNT(*) OVER ()`, which is evaluated before `LIMIT`
+   * and is therefore correct — and is carried *by a row*, so paging past the end
+   * returns none and the count came back 0 while the spec said 5. A reader on
+   * the last page saw "no documents" instead of "you are past the end".
+   *
+   * Sharing the fragments rather than writing the filter twice: two copies of
+   * "what matches" is how a count stops agreeing with the page it counts.
+   */
+  const from = Prisma.sql`
+    FROM scoped d
+    LEFT JOIN LATERAL (
+      SELECT v.id, v.capability, v.voice_id, v.duration_ms,
+             (s.hash = d.current_text_hash) AS is_current
+      FROM "text_to_speech_studio"."audio_versions" v
+      JOIN "text_to_speech_studio"."content_snapshots" s ON s.id = v.snapshot_id
+      WHERE v.document_id = d.id
+      ORDER BY v.created_at DESC, v.id DESC
+      LIMIT 1
+    ) latest ON TRUE
+    LEFT JOIN LATERAL (
+      SELECT ARRAY_AGG(DISTINCT v.language_code) AS codes, COUNT(*) AS n
+      FROM "text_to_speech_studio"."audio_versions" v
+      WHERE v.document_id = d.id
+    ) agg ON TRUE
+    WHERE TRUE ${search} ${favorite} ${language} ${status}
+  `;
+
+  const scoped = Prisma.sql`
+    WITH scoped AS (
+      SELECT d.*
+      FROM "text_to_speech_studio"."documents" d
+      WHERE ${owner}
+    )
+  `;
+
+  // The four reads below are mutually independent, and awaiting them in
+  // sequence costs four round trips to a pooler in another region — measured at
+  // roughly 300 ms each, which is most of a library page. `Promise.all` makes it
+  // one wait; `DATABASE_POOL_MAX` is 5, so the pool has room.
+  const countQuery = prisma.$queryRaw<{ total: bigint }[]>`
+    ${scoped}
+    SELECT COUNT(*) AS total ${from}
+  `;
+
+  const pageQuery = prisma.$queryRaw<LibraryRow[]>`
+    ${scoped}
+    SELECT
+      d.id,
+      d.title,
+      d.code_point_count,
+      d.favorite,
+      d.created_at,
+      d.updated_at,
+      latest.id          AS latest_version_id,
+      latest.capability  AS latest_capability,
+      latest.voice_id    AS latest_voice_id,
+      latest.duration_ms AS latest_duration_ms,
+      latest.is_current  AS latest_is_current,
+      COALESCE(agg.codes, ARRAY[]::text[]) AS language_codes,
+      COALESCE(agg.n, 0)                   AS audio_version_count
+    ${from}
+    ${orderBy(query.sort, query.direction)}
+    LIMIT ${query.limit} OFFSET ${query.offset}
+  `;
+
+  const [counted, rows, facets, unfilteredTotal] = await Promise.all([
+    countQuery,
+    pageQuery,
+    libraryFacets(ownerId),
+    prisma.document.count({ where: { ownerId, deletedAt: null } }),
+  ]);
+
+  const total = Number(counted[0]?.total ?? 0);
+
+  return {
+    items: rows.map(toSummary),
+    total,
+    offset: query.offset,
+    limit: query.limit,
+    nextOffset:
+      query.offset + query.limit < total ? query.offset + query.limit : null,
+    facets,
+    unfilteredTotal,
+  };
+};
+
+/**
+ * Facets over the owner's whole collection.
+ *
+ * A separate query on purpose, and `facetsOf` from `packages/shared` does the
+ * counting: the ordering rule ("by count, then code") is part of what the
+ * endpoint means, and a second implementation in SQL would be a second answer.
+ * The cost is reading one row per document, which is what counting them
+ * requires anyway.
+ */
+const libraryFacets = async (ownerId: string) => {
+  // One row per document, which is what the previous comment claimed and the
+  // previous query did not do: a nested `versions: { select: … }` makes Prisma
+  // fetch every version row of every document, so an owner with 500 documents
+  // and four recordings each read 2 000 rows to count languages. Aggregating in
+  // SQL returns 500.
+  //
+  // `facetsOf` still does the counting, because the ordering rule — by count,
+  // then by code — is part of what the endpoint means, and a second
+  // implementation in SQL would be a second answer.
+  const rows = await prisma.$queryRaw<
+    { favorite: boolean; language_codes: string[] }[]
+  >`
+    SELECT
+      d.favorite,
+      COALESCE(ARRAY_AGG(DISTINCT v.language_code)
+                 FILTER (WHERE v.language_code IS NOT NULL),
+               ARRAY[]::text[]) AS language_codes
+    FROM "text_to_speech_studio"."documents" d
+    LEFT JOIN "text_to_speech_studio"."audio_versions" v ON v.document_id = d.id
+    WHERE d.owner_id = ${ownerId}::uuid AND d.deleted_at IS NULL
+    GROUP BY d.id, d.favorite
+  `;
+
+  return facetsOf(
+    rows.map((row) => ({
+      favorite: row.favorite,
+      languageCodes: row.language_codes,
+    })),
+  );
+};

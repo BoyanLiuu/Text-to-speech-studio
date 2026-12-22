@@ -17,7 +17,7 @@ import {
   deletionResultSchema,
   documentDetailSchema,
   documentLibrarySchema,
-  documentQuerySchema,
+  parseDocumentQuery,
   documentSummarySchema,
   updateDocumentRequestSchema,
   estimateRequestSchema,
@@ -258,22 +258,9 @@ export const handlers = [
     const auth = authorize();
     if (!auth.ok) return auth.response;
 
-    const url = new URL(request.url);
-    const parsed = documentQuerySchema.safeParse({
-      q: url.searchParams.get("q") ?? undefined,
-      language: url.searchParams.get("language") ?? undefined,
-      status: url.searchParams.get("status") ?? undefined,
-      // Passed through as the raw string so the schema decides. Reading it as
-      // `=== "true"` meant any other value silently became `false`, so
-      // `?favorite=1` quietly returned only NON-favourites instead of being
-      // rejected — the plausible-wrong-answer failure that `readPagination`
-      // above exists to avoid.
-      favorite: url.searchParams.get("favorite") ?? undefined,
-      sort: url.searchParams.get("sort") ?? undefined,
-      direction: url.searchParams.get("direction") ?? undefined,
-      offset: url.searchParams.get("offset") ?? undefined,
-      limit: url.searchParams.get("limit") ?? undefined,
-    });
+    // The one parser, shared with the real route handler. See
+    // `parseDocumentQuery` for why the raw strings go to the schema.
+    const parsed = parseDocumentQuery(new URL(request.url).searchParams);
 
     if (!parsed.success) {
       return errorResponse(

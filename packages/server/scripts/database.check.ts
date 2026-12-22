@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vitest";
+import { VERSION_CAPABILITIES } from "@readalong/shared/domain";
 import { searchKey, titleSortKey } from "@readalong/shared/library";
 import { prisma } from "../src/database/index.ts";
 
@@ -207,6 +208,27 @@ describe("the documents schema", () => {
       },
     });
     expect(version.deleting).toBe(false);
+
+    // Every capability the domain defines must be storable, and the list is
+    // read from the domain rather than typed out — a CHECK written from memory
+    // allowed only FULL and AUDIO_ONLY while `VERSION_CAPABILITIES` has four,
+    // so the first MARKS_ONLY recording would have been refused by the database
+    // as invalid data. Driving the loop from the enum means a fifth value fails
+    // here until the constraint learns about it.
+    for (const capability of VERSION_CAPABILITIES) {
+      const stored = await prisma.audioVersion.create({
+        data: {
+          documentId: document.id,
+          snapshotId: snapshotForVersion.id,
+          capability,
+          voiceId: "Joanna",
+          languageCode: "en-US",
+          sizeBytes: 1,
+        },
+      });
+      expect(stored.capability).toBe(capability);
+      await prisma.audioVersion.delete({ where: { id: stored.id } });
+    }
 
     // The CHECK the contract cannot enforce. Zod validates what leaves the
     // server; this is what may enter the table.

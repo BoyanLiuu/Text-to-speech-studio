@@ -236,9 +236,14 @@ model AudioVersion {
   snapshotId String          @map("snapshot_id") @db.Uuid
   snapshot   ContentSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
 
-  /// FULL or AUDIO_ONLY: what the validated assets allow, which is not the same
-  /// as what the job attempted. A recording whose word timings failed still
-  /// plays.
+  /// One of `VERSION_CAPABILITIES` — FULL, AUDIO_ONLY, MARKS_ONLY or
+  /// UNAVAILABLE — and the CHECK in the migration is written off that enum
+  /// rather than from memory. It said "FULL or AUDIO_ONLY" once, and so did the
+  /// constraint, which then rejected the first MARKS_ONLY recording as invalid
+  /// data.
+  ///
+  /// What the validated assets allow, which is not the same as what the job
+  /// attempted: a recording whose word timings failed still plays.
   capability String
 
   voiceId      String @map("voice_id")

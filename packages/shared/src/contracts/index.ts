@@ -319,6 +319,41 @@ export const documentQuerySchema = z.object({
 export type DocumentQuery = z.infer<typeof documentQuerySchema>;
 
 /**
+ * A library query read off a URL.
+ *
+ * Here, not in each implementation, because both the mock service worker and the
+ * real route handler parse the same search params — and until this existed they
+ * did it with two verbatim copies of the same ten lines, including the comment
+ * below. Two copies is how "an invalid filter is refused identically by both"
+ * stops being true: add a param to one and the other silently ignores it.
+ *
+ * Every value is handed over as the raw string so the schema decides. Reading
+ * `favorite` as `=== "true"` made every other value quietly `false`, so
+ * `?favorite=1` returned only NON-favourites instead of being rejected — a
+ * plausible wrong answer, which is worse than an error.
+ *
+ * The parameter is the one method this reads rather than `URLSearchParams`
+ * itself. That type needs `lib: ["DOM"]`, and this package exists to be safe for
+ * both sides to import — adding DOM would type `document` and `window` here to
+ * buy one signature. A structural parameter states the dependency exactly, and
+ * `URLSearchParams` satisfies it without being named.
+ */
+/** Whatever a query string is being read out of: `URLSearchParams` satisfies it. */
+type ReadableParams = { get: (name: string) => string | null };
+
+export const parseDocumentQuery = (params: ReadableParams) =>
+  documentQuerySchema.safeParse({
+    q: params.get("q") ?? undefined,
+    language: params.get("language") ?? undefined,
+    status: params.get("status") ?? undefined,
+    favorite: params.get("favorite") ?? undefined,
+    sort: params.get("sort") ?? undefined,
+    direction: params.get("direction") ?? undefined,
+    offset: params.get("offset") ?? undefined,
+    limit: params.get("limit") ?? undefined,
+  });
+
+/**
  * The facets the library offers, counted over the owner's whole collection
  * rather than the current page.
  *

@@ -1,0 +1,10 @@
+/**
+ * The only code that talks to Prisma.
+ *
+ * Route handlers call these; nothing above this layer composes a query. The
+ * boundary is not ceremony — every one of these functions carries the
+ * owner filter that *is* the authorization, and keeping queries in one place is
+ * what makes "is every path owner-scoped" a question somebody can answer by
+ * reading a file.
+ */
+export { queryLibrary } from "./documents.ts";

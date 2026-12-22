@@ -120,9 +120,17 @@ const compareBy = (
  * own count and every other reading zero, and the controls stop being usable
  * for narrowing.
  */
-export const facetsOf = (
-  documents: readonly DocumentSummary[],
-): DocumentFacets => {
+/**
+ * The two fields the facets are counted from.
+ *
+ * Narrower than `DocumentSummary` on purpose: the server derives facets with its
+ * own query and has no reason to assemble a whole summary just to count
+ * languages, and widening the parameter would make it cast a partial object to
+ * something it is not.
+ */
+export type FacetInput = Pick<DocumentSummary, "favorite" | "languageCodes">;
+
+export const facetsOf = (documents: readonly FacetInput[]): DocumentFacets => {
   const languages = new Map<string, number>();
   let favoriteCount = 0;
 
