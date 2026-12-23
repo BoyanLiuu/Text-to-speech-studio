@@ -7,5 +7,12 @@
  * what makes "is every path owner-scoped" a question somebody can answer by
  * reading a file.
  */
-export { findDocumentSummary, queryLibrary } from "./documents.ts";
+export { admitGeneration } from "./admission.ts";
+export type { AdmissionInput, AdmissionOutcome } from "./admission.ts";
+export {
+  findDocumentSummary,
+  queryLibrary,
+  readDocumentText,
+} from "./documents.ts";
+export { findJobSummary, listJobsForDocument } from "./jobs.ts";
 export { createDocument, deleteDocument, updateDocument } from "./writes.ts";

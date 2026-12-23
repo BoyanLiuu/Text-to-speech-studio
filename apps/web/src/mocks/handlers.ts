@@ -57,6 +57,7 @@ import {
   needsProviderVerification,
   remainingGenerationsOfSize,
   voicesFor,
+  estimateDurationMs,
 } from "@readalong/shared/voices";
 import { delay, http, HttpResponse } from "msw";
 import { READING_ALONG_DURATION_MS } from "./fixtures";
@@ -89,7 +90,6 @@ import {
   reclaimableBytes,
 } from "@readalong/shared/usage";
 import { activeIdentityKey } from "./session";
-import { estimateDurationMs } from "./versions";
 
 /** Where the committed fixture assets are served from. Same origin, no network. */
 const READING_ALONG_BASE = "/fixtures/reading-along";

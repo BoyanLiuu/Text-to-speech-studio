@@ -5,7 +5,7 @@ import type {
   UsageSummary,
 } from "@readalong/shared/contracts";
 import { isTerminalJobStatus } from "@readalong/shared/domain";
-import { COST, RATE } from "@readalong/shared/limits";
+import { COST, RATE, withinPeriod } from "@readalong/shared/limits";
 import { GENERATED_DOCUMENTS } from "./generated-documents";
 import { MOCK_IDENTITIES } from "./identities";
 import { READING_ALONG_TEXT } from "./reading-along-text";
@@ -319,11 +319,21 @@ export const deriveUsage = (
   // whose provider outcome is unknown: money is committed against it and only
   // reconciliation releases it. Terminal states are the complement, from the
   // shared definition rather than a list restated here.
-  const reserved = jobs
+  // Windowed to the accounting period, like the real admission is. The cap is
+  // "per calendar month" and both implementations summed every job the owner
+  // ever had against it — so four dollars of recordings spread over two months
+  // left the third permanently refused, while this page went on showing
+  // allowance remaining. Two numbers for one budget, and the one that spends
+  // money never reset.
+  const thisPeriod = jobs.filter((job) =>
+    withinPeriod(new Date(job.createdAt)),
+  );
+
+  const reserved = thisPeriod
     .filter((job) => !isTerminalJobStatus(job.status))
     .reduce((total, job) => total + job.reservedMicrodollars, 0);
 
-  const consumed = jobs
+  const consumed = thisPeriod
     .filter((job) => job.status === "SUCCEEDED" || job.status === "PARTIAL")
     .reduce((total, job) => total + job.reservedMicrodollars, 0);
 

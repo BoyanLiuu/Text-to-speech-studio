@@ -397,3 +397,21 @@ const libraryFacets = async (ownerId: string) => {
     })),
   );
 };
+
+/**
+ * A document's stored canonical text, for generation.
+ *
+ * Returned rather than trusted from a request body: the hash that binds a
+ * recording to exact words is recomputed by the caller from *this* text, and the
+ * text is whatever the database holds. Owner-scoped like every other read.
+ */
+export const readDocumentText = async (
+  ownerId: string,
+  documentId: string,
+): Promise<{ canonicalText: string } | null> => {
+  const document = await prisma.document.findFirst({
+    where: { id: documentId, ownerId, deletedAt: null },
+    select: { currentText: true },
+  });
+  return document === null ? null : { canonicalText: document.currentText };
+};

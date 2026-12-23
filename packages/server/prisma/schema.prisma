@@ -86,6 +86,7 @@ model User {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   documents Document[]
+  jobs      GenerationJob[]
 
   @@map("users")
   @@schema("text_to_speech_studio")
@@ -152,6 +153,7 @@ model Document {
 
   snapshots ContentSnapshot[]
   versions  AudioVersion[]
+  jobs      GenerationJob[]
 
   /// Owner-scoped, with an id tie-break (§7: "stable pagination sort with ID
   /// tie-break"). Without the tie-break, two documents saved in the same
@@ -207,6 +209,7 @@ model ContentSnapshot {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   versions AudioVersion[]
+  jobs     GenerationJob[]
 
   /// §7's invariant: "unique document/hash/normalization version". Asking for
   /// the same text twice returns the snapshot that exists instead of making a
@@ -274,5 +277,112 @@ model AudioVersion {
   /// Listing a document's recordings, newest first.
   @@index([documentId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("audio_versions")
+  @@schema("text_to_speech_studio")
+}
+
+/// One attempt to turn a snapshot into a recording.
+///
+/// Created by admission, which is the first thing in this project that has to be
+/// correct under *concurrent* writers: two browser tabs pressing Generate must
+/// not both pass the two-at-once check and both reserve money. The mock could
+/// never test that — one tab was the only writer — and it is the reason this
+/// milestone exists.
+///
+/// `status` is **not** a column. It is aggregated from the stages by
+/// `aggregateStatus` in `packages/shared`, the same argument as
+/// `AudioVersion.compatibility`: storing it would mean every stage transition
+/// had to rewrite the parent, and a missed write would leave a job claiming an
+/// outcome its stages contradict.
+model GenerationJob {
+  id      String @id @default(uuid()) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  documentId String   @map("document_id") @db.Uuid
+  document   Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  /// The exact text being synthesized. Created by admission if it does not
+  /// already exist — this is where snapshots come from, and why none is written
+  /// when a document is merely saved.
+  snapshotId String          @map("snapshot_id") @db.Uuid
+  snapshot   ContentSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+
+  voiceId      String @map("voice_id")
+  languageCode String @map("language_code")
+
+  /// What this job has committed, in integer microdollars. Grows with every
+  /// retry, which is why the per-stage figure is recorded separately at
+  /// creation rather than derived by halving the total later — halving an
+  /// accumulated total charged each retry half as much again as the one before.
+  reservedMicrodollars Int @map("reserved_microdollars")
+  perStageMicrodollars Int @map("per_stage_microdollars")
+
+  /// What the finished recording will claim, fixed at creation, because by the
+  /// time it succeeds the document's text may have been edited.
+  estimatedDurationMs Int @map("estimated_duration_ms")
+
+  /// Set when a successful job materialises its recording.
+  audioVersionId String? @map("audio_version_id") @db.Uuid
+
+  /// What was asked for, as a stable fingerprint of the request.
+  ///
+  /// §8: "Same owner/key with different request fingerprint → 409". Without it
+  /// a replayed key returns the first job whatever the second request asked
+  /// for — POST document A with key K, then document B with key K, and the
+  /// answer is a 202 carrying A's job while nothing starts for B.
+  requestFingerprint String @map("request_fingerprint")
+
+  /// The caller's `idempotency-key`, unique per owner.
+  ///
+  /// This is the replay cache: a retried POST carrying the same key collides on
+  /// the constraint and the existing job is returned, instead of a second job
+  /// holding a second reservation. A table of cached response bodies would have
+  /// been the other option and would need its own expiry; a unique index needs
+  /// none, and cannot disagree with the job it describes.
+  idempotencyKey String? @map("idempotency_key")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  stages GenerationStage[]
+
+  @@unique([ownerId, idempotencyKey])
+  /// Admission counts this owner's unfinished jobs, and the jobs dashboard lists
+  /// them newest first.
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@index([documentId, createdAt(sort: Desc)])
+  @@map("generation_jobs")
+  @@schema("text_to_speech_studio")
+}
+
+/// One half of a job: the audio, or the word timings.
+///
+/// Two provider calls over the same text, billed separately — which is the most
+/// surprising thing about the cost model and the reason a job can be PARTIAL.
+model GenerationStage {
+  id    String        @id @default(uuid()) @db.Uuid
+  jobId String        @map("job_id") @db.Uuid
+  job   GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  /// AUDIO or MARKS, checked in the migration against `STAGE_TYPES`.
+  type String
+
+  /// One of `STAGE_STATES`, likewise checked. Read from the enum rather than
+  /// typed out: a CHECK narrower than the domain rejects valid data, which is
+  /// what happened to `audio_versions.capability`.
+  state String
+
+  /// Which attempt this is. Retries increment it rather than adding rows, so a
+  /// stage is one row for the life of the job — §7's "unique job/type".
+  attempt Int @default(1)
+
+  /// A short machine code, never a provider log line.
+  diagnosticCode String? @map("diagnostic_code")
+
+  startedAt DateTime? @map("started_at") @db.Timestamptz(3)
+  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+
+  @@unique([jobId, type])
+  @@map("generation_stages")
   @@schema("text_to_speech_studio")
 }

@@ -137,3 +137,22 @@ export const remainingGenerationsOfSize = (
   if (reservedMicrodollars <= 0) return 0;
   return Math.floor(availableMicrodollars / reservedMicrodollars);
 };
+
+/**
+ * How long a recording of this many billed characters is likely to run.
+ *
+ * **A stand-in with no authority.** Real durations come from the provider, which
+ * is why `AudioVersion.durationMs` is nullable at all. It exists so a job can
+ * record what its finished recording will claim — fixed at creation, because by
+ * the time it succeeds the document's text may have been edited.
+ *
+ * Here rather than beside the mock, where it started, because both
+ * implementations need the same number: the mock's simulator fabricates a
+ * version from it, and real admission stores it on the job. Two constants would
+ * be two answers to "how long is this", and the usage page adds storage up from
+ * exactly that figure.
+ */
+const BILLED_CHARACTERS_PER_SECOND = 15;
+
+export const estimateDurationMs = (billedCharacters: number): number =>
+  Math.round((billedCharacters / BILLED_CHARACTERS_PER_SECOND) * 1000);
