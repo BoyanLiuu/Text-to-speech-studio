@@ -173,6 +173,76 @@ const orderBy = (
   }
 };
 
+/**
+ * The joins that make a document row into a `DocumentSummary`.
+ *
+ * Shared with the by-id lookup below rather than written twice. A second
+ * derivation is a second answer to "what does this document look like", which is
+ * the mistake `PATCH` made by inventing a partial shape of its own.
+ */
+const summaryJoins = Prisma.sql`
+  LEFT JOIN LATERAL (
+    SELECT v.id, v.capability, v.voice_id, v.duration_ms,
+           (s.hash = d.current_text_hash) AS is_current
+    FROM "text_to_speech_studio"."audio_versions" v
+    JOIN "text_to_speech_studio"."content_snapshots" s ON s.id = v.snapshot_id
+    WHERE v.document_id = d.id
+    ORDER BY v.created_at DESC, v.id DESC
+    LIMIT 1
+  ) latest ON TRUE
+  LEFT JOIN LATERAL (
+    SELECT ARRAY_AGG(DISTINCT v.language_code) AS codes, COUNT(*) AS n
+    FROM "text_to_speech_studio"."audio_versions" v
+    WHERE v.document_id = d.id
+  ) agg ON TRUE
+`;
+
+const summaryColumns = Prisma.sql`
+  d.id,
+  d.title,
+  d.code_point_count,
+  d.favorite,
+  d.created_at,
+  d.updated_at,
+  latest.id          AS latest_version_id,
+  latest.capability  AS latest_capability,
+  latest.voice_id    AS latest_voice_id,
+  latest.duration_ms AS latest_duration_ms,
+  latest.is_current  AS latest_is_current,
+  COALESCE(agg.codes, ARRAY[]::text[]) AS language_codes,
+  COALESCE(agg.n, 0)                   AS audio_version_count
+`;
+
+/**
+ * One document, as the library would show it.
+ *
+ * Exists because `PATCH` has to answer a full `DocumentSummary`: the client
+ * parses the response with that schema and the mock returns it, so a partial
+ * body fails `safeParse` and the UI reports a failure for a write that
+ * committed. Owner-scoped, so a stranger gets `null` and the route answers
+ * NOT_FOUND.
+ */
+export const findDocumentSummary = async (
+  ownerId: string,
+  documentId: string,
+): Promise<DocumentSummary | null> => {
+  const rows = await prisma.$queryRaw<LibraryRow[]>`
+    WITH scoped AS (
+      SELECT d.*
+      FROM "text_to_speech_studio"."documents" d
+      WHERE d.id = ${documentId}::uuid
+        AND d.owner_id = ${ownerId}::uuid
+        AND d.deleted_at IS NULL
+    )
+    SELECT ${summaryColumns}
+    FROM scoped d
+    ${summaryJoins}
+  `;
+
+  const row = rows[0];
+  return row === undefined ? null : toSummary(row);
+};
+
 export const queryLibrary = async (
   ownerId: string,
   query: DocumentQuery,
@@ -237,20 +307,7 @@ export const queryLibrary = async (
    */
   const from = Prisma.sql`
     FROM scoped d
-    LEFT JOIN LATERAL (
-      SELECT v.id, v.capability, v.voice_id, v.duration_ms,
-             (s.hash = d.current_text_hash) AS is_current
-      FROM "text_to_speech_studio"."audio_versions" v
-      JOIN "text_to_speech_studio"."content_snapshots" s ON s.id = v.snapshot_id
-      WHERE v.document_id = d.id
-      ORDER BY v.created_at DESC, v.id DESC
-      LIMIT 1
-    ) latest ON TRUE
-    LEFT JOIN LATERAL (
-      SELECT ARRAY_AGG(DISTINCT v.language_code) AS codes, COUNT(*) AS n
-      FROM "text_to_speech_studio"."audio_versions" v
-      WHERE v.document_id = d.id
-    ) agg ON TRUE
+    ${summaryJoins}
     WHERE TRUE ${search} ${favorite} ${language} ${status}
   `;
 
@@ -273,20 +330,7 @@ export const queryLibrary = async (
 
   const pageQuery = prisma.$queryRaw<LibraryRow[]>`
     ${scoped}
-    SELECT
-      d.id,
-      d.title,
-      d.code_point_count,
-      d.favorite,
-      d.created_at,
-      d.updated_at,
-      latest.id          AS latest_version_id,
-      latest.capability  AS latest_capability,
-      latest.voice_id    AS latest_voice_id,
-      latest.duration_ms AS latest_duration_ms,
-      latest.is_current  AS latest_is_current,
-      COALESCE(agg.codes, ARRAY[]::text[]) AS language_codes,
-      COALESCE(agg.n, 0)                   AS audio_version_count
+    SELECT ${summaryColumns}
     ${from}
     ${orderBy(query.sort, query.direction)}
     LIMIT ${query.limit} OFFSET ${query.offset}

@@ -43,7 +43,9 @@ import {
   countCodePoints,
   countUtf8Bytes,
   describeIssue,
+  admitDraft,
   describeProblem,
+  titleProblemsOf,
   hashCanonicalText,
   normalizeText,
   validateDraft,
@@ -415,47 +417,29 @@ export const handlers = [
       return errorResponse("VALIDATION_FAILED", "Expected a title and text.");
     }
 
-    // Raw byte ceiling first, before normalizing — the same order the real
-    // server uses, so an oversize payload is refused without being decoded and
-    // composed first.
-    //
-    // Measured in UTF-8 **bytes**, not `text.length`. Comparing UTF-16 units
-    // against a byte limit under-enforces by up to 3×: a 600 000-character
-    // Japanese paste is about 1.8 MB of UTF-8 but only 600 000 units, so it
-    // sailed past this guard and was then fully composed and scanned — the
-    // exact work the guard exists to skip — before coming back as a 422 rather
-    // than a 413.
-    // Title **and** text. Measuring only the text left the title unbounded past
-    // this point, so an oversize one was normalized and scanned before the
-    // length rule caught it. The schema now caps the title as well; both guards
-    // are kept, because the schema bound is a payload ceiling and this one is
-    // the product's.
-    const rawBytes =
-      countUtf8Bytes(parsed.data.text) + countUtf8Bytes(parsed.data.title);
-    if (rawBytes > TEXT.maxRawFileBytes) {
+    // One decision, in `packages/shared`, so this and the real route handler
+    // cannot drift: the raw byte ceiling before normalizing, then the draft
+    // rules, then the server's own hash. See `admitDraft` for why that order
+    // matters.
+    const admitted = await admitDraft(parsed.data.title, parsed.data.text);
+    if (!admitted.ok) {
       return errorResponse(
-        "PAYLOAD_TOO_LARGE",
-        `This text is over the ${(TEXT.maxRawFileBytes / 1024 / 1024).toFixed(0)} MB upload limit.`,
-      );
-    }
-
-    const validation = validateDraft(parsed.data.title, parsed.data.text);
-    if (!validation.ok) {
-      return errorResponse(
-        "VALIDATION_FAILED",
-        validation.problems.map(describeProblem).join(" "),
-        { problems: validation.problems },
+        admitted.code,
+        admitted.message,
+        admitted.problems === undefined
+          ? undefined
+          : { problems: admitted.problems },
       );
     }
 
     await delay(LATENCY_MS);
 
-    const hash = await hashCanonicalText(validation.text);
+    const hash = admitted.hash;
     const now = new Date().toISOString();
     const document = {
       id: `doc_${crypto.randomUUID().slice(0, 8)}`,
-      title: validation.title,
-      codePointCount: validation.measurements.codePointCount,
+      title: admitted.title,
+      codePointCount: admitted.codePointCount,
       languageCodes: [],
       favorite: false,
       audioVersionCount: 0,
@@ -467,16 +451,16 @@ export const handlers = [
     saveDocuments(auth.userId, [document, ...listDocuments(auth.userId)]);
     // The canonical text, so the document page shows what was written rather
     // than falling through to fixture filler.
-    writeText(auth.userId, document.id, validation.text);
+    writeText(auth.userId, document.id, admitted.canonicalText);
 
     return HttpResponse.json(
       createDocumentResponseSchema.parse({
         document,
         canonical: {
           hash,
-          normalizationVersion: validation.normalizationVersion,
-          codePointCount: validation.measurements.codePointCount,
-          utf8ByteCount: validation.measurements.utf8ByteCount,
+          normalizationVersion: admitted.normalizationVersion,
+          codePointCount: admitted.codePointCount,
+          utf8ByteCount: admitted.utf8ByteCount,
         },
       }),
       { status: 201 },
@@ -682,13 +666,14 @@ export const handlers = [
       // would refuse cannot be set by a rename.
       const validation = validateDraft(parsed.data.title, "placeholder");
       if (!validation.ok) {
-        const titleProblems = validation.problems.filter((problem) =>
-          problem.code.startsWith("TITLE_"),
-        );
+        const titleProblems = titleProblemsOf(validation.problems);
         if (titleProblems.length > 0) {
           return errorResponse(
             "VALIDATION_FAILED",
             titleProblems.map(describeProblem).join(" "),
+            // `details` too, matching the real route. The two answered the same
+            // refusal with and without the problem list.
+            { problems: titleProblems },
           );
         }
       }

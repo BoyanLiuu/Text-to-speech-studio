@@ -7,4 +7,5 @@
  * what makes "is every path owner-scoped" a question somebody can answer by
  * reading a file.
  */
-export { queryLibrary } from "./documents.ts";
+export { findDocumentSummary, queryLibrary } from "./documents.ts";
+export { createDocument, deleteDocument, updateDocument } from "./writes.ts";

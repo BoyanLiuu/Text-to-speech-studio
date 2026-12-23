@@ -162,6 +162,20 @@ export const validateDraft = (
   };
 };
 
+/**
+ * The problems that are a *title's*, for a request that carries no text.
+ *
+ * A rename validates through `validateDraft` so a title the editor would refuse
+ * cannot be set by a PATCH — but that function needs text, so callers hand it a
+ * stand-in and must then ignore everything the stand-in caused. Both
+ * implementations did that with their own `startsWith("TITLE_")`, which is a
+ * small rule in two places; this is the one place.
+ */
+export const titleProblemsOf = (
+  problems: readonly DraftProblem[],
+): DraftProblem[] =>
+  problems.filter((problem) => problem.code.startsWith("TITLE_"));
+
 /** Message for one problem. Here so the server and the editor word it alike. */
 export const describeProblem = (problem: DraftProblem): string => {
   switch (problem.code) {
