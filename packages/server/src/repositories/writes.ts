@@ -159,3 +159,75 @@ export const deleteDocument = async (input: {
 
   return { releasedBytes };
 };
+
+/**
+ * Remove one recording, in the two phases its callers already speak.
+ *
+ * §4 wants the quota released only once removal is **confirmed**, and the
+ * clients implement exactly that: `document-detail.tsx` and `usage-view.tsx`
+ * each issue a DELETE to mark, then a second with `?confirm=true`. The first
+ * version of this function ignored the parameter and hard-deleted on the first
+ * call — so the confirm answered 404, `apiDelete` threw, the document page
+ * reported a failure for a delete that had fully succeeded, and "Free N bytes"
+ * on the usage page removed one recording, threw, and abandoned the rest.
+ *
+ * It was written from §4 and the architecture doc without reading the callers.
+ * The protocol was already there to be matched.
+ *
+ * There is no storage call between the phases before M09, and the phases are
+ * still real: the mark sets a column the reader and the usage page both honour,
+ * and the confirm is where the row goes.
+ *
+ * Jobs are deliberately NOT touched. They are the accounting record of what was
+ * spent, and §4 keeps that after the asset is gone.
+ */
+export const deleteAudioVersion = async (input: {
+  ownerId: string;
+  versionId: string;
+  confirm: boolean;
+}): Promise<{
+  state: "DELETING" | "REMOVED";
+  releasedBytes: number;
+} | null> => {
+  const version = await prisma.audioVersion.findFirst({
+    where: {
+      id: input.versionId,
+      document: { ownerId: input.ownerId, deletedAt: null },
+    },
+    select: { id: true, sizeBytes: true, deleting: true },
+  });
+  if (version === null) return null;
+
+  if (!input.confirm) {
+    // Already marked and asked again without confirming: a retry of the
+    // removal, not a re-mark. Without this a version whose confirm never landed
+    // — a rejected request, a closed tab, a reload between the two calls — is
+    // stranded: unplayable, undeletable, and still counted in storage.
+    if (version.deleting) {
+      return { state: "DELETING", releasedBytes: 0 };
+    }
+
+    await prisma.audioVersion.update({
+      where: { id: version.id },
+      data: { deleting: true },
+    });
+    // Nothing released yet. Reporting the bytes here is how a quota shows space
+    // freed that storage may still be holding.
+    return { state: "DELETING", releasedBytes: 0 };
+  }
+
+  // `deleteMany`, not `delete`: the lookup above is a read on a non-unique
+  // predicate, so two concurrent confirms both pass it and `delete` throws
+  // P2025 at the loser — a Next 500 and an `ApiContractError` in the browser
+  // instead of the NOT_FOUND this function promises. The same reason
+  // `updateDocument` uses `updateMany`.
+  const { count } = await prisma.audioVersion.deleteMany({
+    where: {
+      id: version.id,
+      document: { ownerId: input.ownerId, deletedAt: null },
+    },
+  });
+  if (count === 0) return null;
+
+  return { state: "REMOVED", releasedBytes: version.sizeBytes };
+};

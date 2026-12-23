@@ -153,17 +153,15 @@ export const readUsageSummary = async (
   const [budget, versions, startedToday] = await Promise.all([
     reportOwnerBudget(ownerId),
     prisma.audioVersion.aggregate({
-      // `deleting: false`, matching what `deleteDocument` reports as released.
-      // Without it the two server figures disagreed from M09 onwards: a delete
-      // response would exclude a version still being removed while the next
-      // usage read counted it freed, so the quota showed space S3 may still be
-      // holding.
+      // EVERY version that still exists, including ones marked `deleting`.
       //
-      // A version mid-release is then counted by neither, which is a real gap
-      // and not one this slice can close: knowing that bytes are committed but
-      // not yet released is what §7's usage ledger is for, and it arrives with
-      // settlement at M06.
-      where: { deleting: false, document: { ownerId, deletedAt: null } },
+      // §4 releases the quota only once removal is confirmed, so a marked
+      // version still occupies its bytes — and the mock counts them for the same
+      // reason. A previous attempt at this added `deleting: false` to match what
+      // `deleteDocument` reports as released, which inverted the rule: the quota
+      // showed space freed at the moment of marking, before anything had been
+      // removed.
+      where: { document: { ownerId, deletedAt: null } },
       _sum: { sizeBytes: true },
     }),
     prisma.generationJob.count({

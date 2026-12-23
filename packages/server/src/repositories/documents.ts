@@ -2,6 +2,7 @@ import type {
   AudioVersion,
   DocumentQuery,
   DocumentSummary,
+  ReaderBundle,
 } from "@readalong/shared/contracts";
 import {
   VERSION_CAPABILITIES,
@@ -427,6 +428,48 @@ export const readDocumentText = async (
 };
 
 /**
+ * One row, as the API's `AudioVersion`.
+ *
+ * Shared by the document's version list and the reader bundle, which had it
+ * twice. The duplication that costs something is `compatibility`: changing the
+ * rule in one place leaves the document page and the reader disagreeing about
+ * whether the same recording matches the current text — the D011 failure the
+ * comment inside it argues against.
+ */
+const toAudioVersion = (row: {
+  id: string;
+  documentId: string;
+  snapshotId: string;
+  capability: string;
+  voiceId: string;
+  languageCode: string;
+  durationMs: number | null;
+  sizeBytes: number;
+  deleting: boolean;
+  createdAt: Date;
+  snapshot: { hash: string };
+  document: { currentTextHash: string };
+}): AudioVersion => ({
+  id: row.id,
+  documentId: row.documentId,
+  snapshotId: row.snapshotId,
+  snapshotHash: row.snapshot.hash,
+  capability: capabilityOf(row.capability),
+  // Derived, not stored: the comparison of this recording's snapshot with the
+  // document's current text. Storing it would make every edit rewrite every
+  // version, and a missed write would leave a recording claiming to match text
+  // it does not.
+  compatibility:
+    row.snapshot.hash === row.document.currentTextHash ? "CURRENT" : "OUTDATED",
+  voiceId: row.voiceId,
+  languageCode: row.languageCode,
+  durationMs: row.durationMs,
+  sizeBytes: row.sizeBytes,
+  deleting: row.deleting,
+  createdAt: row.createdAt.toISOString(),
+});
+
+/**
  * A document's recordings, newest first.
  *
  * Includes versions being deleted: §4 keeps one "listed and unusable until
@@ -447,25 +490,61 @@ export const listVersionsForDocument = async (
     },
   });
 
-  return rows.map((row) => ({
-    id: row.id,
-    documentId: row.documentId,
-    snapshotId: row.snapshotId,
-    snapshotHash: row.snapshot.hash,
-    capability: capabilityOf(row.capability),
-    // Derived, not stored: the comparison of this recording's snapshot with the
-    // document's current text. Storing it would make every edit rewrite every
-    // version, and a missed write would leave a recording claiming to match text
-    // it does not.
-    compatibility:
-      row.snapshot.hash === row.document.currentTextHash
-        ? "CURRENT"
-        : "OUTDATED",
-    voiceId: row.voiceId,
-    languageCode: row.languageCode,
-    durationMs: row.durationMs,
-    sizeBytes: row.sizeBytes,
-    deleting: row.deleting,
-    createdAt: row.createdAt.toISOString(),
-  }));
+  return rows.map(toAudioVersion);
+};
+
+/**
+ * Everything the reader needs for one recording.
+ *
+ * Two things differ from the mock, in opposite directions.
+ *
+ * `snapshotIsExact` is **true** here, always. The contract's comment says
+ * "false for everything but the committed fixture, because phase 1 stores no
+ * snapshots" — and the real backend does: admission creates a `ContentSnapshot`
+ * for the exact text it is synthesizing, so this serves the genuine words rather
+ * than the document's current text standing in for them. The first thing in this
+ * milestone the real API can claim and the mock cannot.
+ *
+ * `audioUrl` and `marksUrl` are **always null**, because there are no assets to
+ * point at. `Asset` is §7's table and arrives at M09 with the storage to hold
+ * them; until then `unavailable` carries the reason, which the reader already
+ * handles — it renders the transport inert rather than pretending to play.
+ *
+ * `synthetic` is false: that flag means "a locally produced development fixture
+ * rather than provider output", and this backend produces nothing locally. Only
+ * the bundled demo is synthetic, and it is served from static files.
+ */
+export const readReaderBundle = async (
+  ownerId: string,
+  versionId: string,
+): Promise<ReaderBundle | null> => {
+  const version = await prisma.audioVersion.findFirst({
+    where: { id: versionId, document: { ownerId, deletedAt: null } },
+    include: {
+      snapshot: { select: { id: true, text: true, hash: true } },
+      document: { select: { id: true, title: true, currentTextHash: true } },
+    },
+  });
+  if (version === null) return null;
+
+  return {
+    version: toAudioVersion(version),
+    documentId: version.document.id,
+    documentTitle: version.document.title,
+    // The text this recording was made from, not the document's current text.
+    // D011: an outdated recording stays playable against its own snapshot, and
+    // showing current text beside old audio is the specific mistake that teaches
+    // a reader the highlighting is broken.
+    snapshotText: version.snapshot.text,
+    snapshotHash: version.snapshot.hash,
+    snapshotIsExact: true,
+    audioUrl: null,
+    marksUrl: null,
+    unavailable: version.deleting ? "ASSETS_DELETED" : "ASSETS_PENDING",
+    // Null rather than the job's estimate. §6 wants the asset's own duration,
+    // and an estimate presented as a measurement is how subtitle exports end up
+    // with cue times nothing can honour.
+    durationMs: null,
+    synthetic: false,
+  };
 };

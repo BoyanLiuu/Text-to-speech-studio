@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "../src/database/index.ts";
 import {
   createDocument,
+  deleteAudioVersion,
   deleteDocument,
   updateDocument,
 } from "../src/repositories/writes.ts";
@@ -193,6 +194,169 @@ describe("updateDocument", () => {
       const row = await prisma.document.findUniqueOrThrow({ where: { id } });
       expect(row.title).toBe("Not Yours");
     });
+  });
+});
+
+describe("deleteAudioVersion", () => {
+  it("removes one recording, releases its bytes, and keeps the rest", async () => {
+    const admitted = await draft("Two Recordings", "Text with two takes.");
+    const created = await createDocument({
+      ownerId,
+      title: admitted.title,
+      canonicalText: admitted.canonicalText,
+      hash: admitted.hash,
+      codePointCount: admitted.codePointCount,
+    });
+
+    try {
+      const snapshot = await prisma.contentSnapshot.create({
+        data: {
+          documentId: created.id,
+          text: admitted.canonicalText,
+          hash: admitted.hash,
+          normalizationVersion: admitted.normalizationVersion,
+          codePointCount: admitted.codePointCount,
+          byteCount: admitted.utf8ByteCount,
+        },
+      });
+      const jobsBefore = await prisma.generationJob.count({
+        where: { ownerId },
+      });
+      const [first, second] = await Promise.all([
+        prisma.audioVersion.create({
+          data: {
+            documentId: created.id,
+            snapshotId: snapshot.id,
+            capability: "FULL",
+            voiceId: "Joanna",
+            languageCode: "en-US",
+            sizeBytes: 1_111,
+          },
+        }),
+        prisma.audioVersion.create({
+          data: {
+            documentId: created.id,
+            snapshotId: snapshot.id,
+            capability: "FULL",
+            voiceId: "Matthew",
+            languageCode: "en-US",
+            sizeBytes: 2_222,
+          },
+        }),
+      ]);
+
+      // Phase one marks and releases nothing — the quota is released only once
+      // removal is confirmed (§4), and reporting bytes here is how a quota shows
+      // space freed that storage may still hold.
+      expect(
+        await deleteAudioVersion({
+          ownerId,
+          versionId: first.id,
+          confirm: false,
+        }),
+      ).toEqual({ state: "DELETING", releasedBytes: 0 });
+      expect(
+        (
+          await prisma.audioVersion.findUniqueOrThrow({
+            where: { id: first.id },
+          })
+        ).deleting,
+      ).toBe(true);
+
+      // Asking again without confirming is a retry of the removal, not a
+      // re-mark: a version whose confirm never landed would otherwise be
+      // stranded — unplayable, undeletable, still counted in storage.
+      expect(
+        await deleteAudioVersion({
+          ownerId,
+          versionId: first.id,
+          confirm: false,
+        }),
+      ).toEqual({ state: "DELETING", releasedBytes: 0 });
+
+      expect(
+        await deleteAudioVersion({
+          ownerId,
+          versionId: first.id,
+          confirm: true,
+        }),
+      ).toEqual({ state: "REMOVED", releasedBytes: 1_111 });
+
+      // One of two, not both. Deriving storage per document rather than per
+      // recording is the bug that made this figure stay put when one of two
+      // was deleted.
+      const left = await prisma.audioVersion.findMany({
+        where: { documentId: created.id },
+        select: { id: true },
+      });
+      expect(left.map((row) => row.id)).toEqual([second.id]);
+
+      // A second confirm releases nothing a second time.
+      expect(
+        await deleteAudioVersion({
+          ownerId,
+          versionId: first.id,
+          confirm: true,
+        }),
+      ).toBeNull();
+
+      // And the jobs that paid for it survive — the claim the doc comment leans
+      // hardest on. `GenerationJob.audioVersionId` is a bare `String?` today;
+      // the moment somebody makes it a relation with `onDelete: Cascade`, this
+      // is what notices.
+      expect(await prisma.generationJob.count({ where: { ownerId } })).toBe(
+        jobsBefore,
+      );
+    } finally {
+      await prisma.document.deleteMany({ where: { id: created.id } });
+    }
+  });
+
+  it("refuses a stranger, and removes nothing", async () => {
+    const admitted = await draft("Not Yours Either", "Text with one take.");
+    const created = await createDocument({
+      ownerId,
+      title: admitted.title,
+      canonicalText: admitted.canonicalText,
+      hash: admitted.hash,
+      codePointCount: admitted.codePointCount,
+    });
+
+    try {
+      const snapshot = await prisma.contentSnapshot.create({
+        data: {
+          documentId: created.id,
+          text: admitted.canonicalText,
+          hash: admitted.hash,
+          normalizationVersion: admitted.normalizationVersion,
+          codePointCount: admitted.codePointCount,
+          byteCount: admitted.utf8ByteCount,
+        },
+      });
+      const version = await prisma.audioVersion.create({
+        data: {
+          documentId: created.id,
+          snapshotId: snapshot.id,
+          capability: "FULL",
+          voiceId: "Joanna",
+          languageCode: "en-US",
+          sizeBytes: 500,
+        },
+      });
+
+      expect(
+        await deleteAudioVersion({
+          ownerId: strangerId,
+          versionId: version.id,
+          confirm: false,
+        }),
+      ).toBeNull();
+      expect(
+        await prisma.audioVersion.count({ where: { id: version.id } }),
+      ).toBe(1);
+    } finally {
+      await prisma.document.deleteMany({ where: { id: created.id } });
+    }
   });
 });
 

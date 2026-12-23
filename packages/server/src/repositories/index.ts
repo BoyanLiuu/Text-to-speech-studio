@@ -15,7 +15,13 @@ export {
   listVersionsForDocument,
   queryLibrary,
   readDocumentText,
+  readReaderBundle,
 } from "./documents.ts";
 export { findJobSummary, listJobsForDocument, listJobs } from "./jobs.ts";
 export { retryStage } from "./retry.ts";
-export { createDocument, deleteDocument, updateDocument } from "./writes.ts";
+export {
+  createDocument,
+  deleteAudioVersion,
+  deleteDocument,
+  updateDocument,
+} from "./writes.ts";
