@@ -8,6 +8,7 @@
  * reading a file.
  */
 export { admitGeneration } from "./admission.ts";
+export { readUsageSummary, reportOwnerBudget } from "./budget.ts";
 export type { AdmissionInput, AdmissionOutcome } from "./admission.ts";
 export {
   findDocumentSummary,

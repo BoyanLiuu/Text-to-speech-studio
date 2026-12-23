@@ -55,8 +55,8 @@ import {
   findVoice,
   judgeEstimate,
   needsProviderVerification,
-  remainingGenerationsOfSize,
   voicesFor,
+  describeEstimate,
   estimateDurationMs,
 } from "@readalong/shared/voices";
 import { delay, http, HttpResponse } from "msw";
@@ -557,27 +557,12 @@ export const handlers = [
     await delay(LATENCY_MS);
 
     const usage = readUsage(auth.userId);
-    const available = usage.synthesis.availableMicrodollars;
-    const verdict = judgeEstimate(codePointCount, available);
 
+    // One assembly, shared with the real route: see `describeEstimate`.
     return HttpResponse.json(
-      estimateResponseSchema.parse({
-        billedCharacters: verdict.estimate.billedCharacters,
-        reservedMicrodollars: verdict.estimate.reservedMicrodollars,
-        path: verdict.estimate.path,
-        affordable: verdict.affordable,
-        reason: verdict.affordable ? null : verdict.reason,
-        shortfallMicrodollars: verdict.affordable
-          ? 0
-          : verdict.shortfallMicrodollars,
-        availableMicrodollars: available,
-        // No guard needed: `remainingGenerationsOfSize` returns 0 for an empty
-        // document rather than Infinity.
-        remainingGenerationsOfThisSize: remainingGenerationsOfSize(
-          codePointCount,
-          available,
-        ),
-      }),
+      estimateResponseSchema.parse(
+        describeEstimate(codePointCount, usage.synthesis.availableMicrodollars),
+      ),
     );
   }),
   /** One document, with every recording and the jobs that produced them. */

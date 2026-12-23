@@ -138,26 +138,39 @@ export const projectStage = (
  *  3. **Mixed outcomes are `PARTIAL`, not `FAILED`.** The successful stage is
  *     real and is not thrown away (D015).
  */
-export const aggregateStatus = (stages: JobStage[]): JobStatus => {
-  if (stages.some((stage) => stage.state === "NEEDS_RECONCILIATION")) {
-    return "NEEDS_RECONCILIATION";
-  }
-  if (stages.some((stage) => stage.state === "CANCELLED")) return "CANCELLED";
+/**
+ * The same rule over bare states.
+ *
+ * `aggregateStatus` reads nothing but `state`, and callers that only need a
+ * status were either fetching five more columns per stage to satisfy the
+ * parameter or — worse — inventing them. One did: a `type: "AUDIO"` filled in for
+ * every stage, correct only for as long as this function keeps ignoring it.
+ *
+ * `aggregateStatus` delegates, so there is still one definition.
+ */
+export const aggregateStatusOfStates = (
+  states: readonly StageState[],
+): JobStatus => {
+  if (states.includes("NEEDS_RECONCILIATION")) return "NEEDS_RECONCILIATION";
+  if (states.includes("CANCELLED")) return "CANCELLED";
 
-  const settled = stages.filter(
-    (stage) => stage.state === "SUCCEEDED" || stage.state === "FAILED",
+  const settled = states.filter(
+    (state) => state === "SUCCEEDED" || state === "FAILED",
   );
-  if (settled.length < stages.length) {
-    return stages.every((stage) => stage.state === "PENDING")
+  if (settled.length < states.length) {
+    return states.every((state) => state === "PENDING")
       ? "QUEUED"
       : "PROCESSING";
   }
 
-  const succeeded = settled.filter((stage) => stage.state === "SUCCEEDED");
-  if (succeeded.length === stages.length) return "SUCCEEDED";
+  const succeeded = settled.filter((state) => state === "SUCCEEDED");
+  if (succeeded.length === states.length) return "SUCCEEDED";
   if (succeeded.length === 0) return "FAILED";
   return "PARTIAL";
 };
+
+export const aggregateStatus = (stages: JobStage[]): JobStatus =>
+  aggregateStatusOfStates(stages.map((stage) => stage.state));
 
 /**
  * Which stages may be retried.

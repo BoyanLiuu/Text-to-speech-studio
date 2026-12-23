@@ -27,3 +27,18 @@ export const periodStart = (at: Date = new Date()): Date =>
 /** Whether a timestamp belongs to the period containing `at`. */
 export const withinPeriod = (createdAt: Date, at: Date = new Date()): boolean =>
   createdAt >= periodStart(at);
+
+/**
+ * Midnight UTC, for the daily job limit.
+ *
+ * Here for the same reason `periodStart` is: the dashboard's "x of 20" and the
+ * check that actually refuses a generation were computing the boundary
+ * separately. They agreed, which is the dangerous kind of duplication — a
+ * rolling window or a billing-timezone offset later would move one and not the
+ * other.
+ *
+ * UTC, not the viewer's: counting from their midnight would give someone a fresh
+ * allowance by changing timezone.
+ */
+export const startOfUtcDay = (at: Date = new Date()): Date =>
+  new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), at.getUTCDate()));

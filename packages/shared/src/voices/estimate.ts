@@ -1,3 +1,4 @@
+import type { EstimateResponse } from "../contracts/index";
 import { TEXT, reserveMicrodollars } from "../limits/index";
 
 /**
@@ -156,3 +157,39 @@ const BILLED_CHARACTERS_PER_SECOND = 15;
 
 export const estimateDurationMs = (billedCharacters: number): number =>
   Math.round((billedCharacters / BILLED_CHARACTERS_PER_SECOND) * 1000);
+
+/**
+ * The whole estimate response, assembled once.
+ *
+ * `judgeEstimate` answers the question; this shapes the answer. Both
+ * implementations of `POST /generations/estimate` return exactly these eight
+ * fields, and the mapping — which `reason` is null, when `shortfall` is zero —
+ * had been written out beside the mock handler, about to be copied into a route.
+ * The fourth decision this milestone has moved here for that reason, after the
+ * query parser, the error-status maps and the draft admission.
+ *
+ * `remainingGenerationsOfSize` needs no empty-document guard: it answers 0
+ * rather than Infinity for text of no length.
+ */
+export const describeEstimate = (
+  codePointCount: number,
+  availableMicrodollars: number,
+): EstimateResponse => {
+  const verdict = judgeEstimate(codePointCount, availableMicrodollars);
+
+  return {
+    billedCharacters: verdict.estimate.billedCharacters,
+    reservedMicrodollars: verdict.estimate.reservedMicrodollars,
+    path: verdict.estimate.path,
+    affordable: verdict.affordable,
+    reason: verdict.affordable ? null : verdict.reason,
+    shortfallMicrodollars: verdict.affordable
+      ? 0
+      : verdict.shortfallMicrodollars,
+    availableMicrodollars,
+    remainingGenerationsOfThisSize: remainingGenerationsOfSize(
+      codePointCount,
+      availableMicrodollars,
+    ),
+  };
+};
