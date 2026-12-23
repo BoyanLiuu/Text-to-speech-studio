@@ -115,3 +115,29 @@ export const listJobsForDocument = async (
   });
   return jobs.map(toSummary);
 };
+
+/**
+ * A page of this owner's jobs, newest first.
+ *
+ * The dashboard's list. Offset paging with the id as tie-break, like the
+ * library: two jobs created in the same millisecond must not swap places between
+ * requests, or one appears on two pages and another on none.
+ */
+export const listJobs = async (
+  ownerId: string,
+  offset: number,
+  limit: number,
+): Promise<{ items: JobSummary[]; total: number }> => {
+  const [rows, total] = await Promise.all([
+    prisma.generationJob.findMany({
+      where: { ownerId },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      skip: offset,
+      take: limit,
+      select: SELECTION,
+    }),
+    prisma.generationJob.count({ where: { ownerId } }),
+  ]);
+
+  return { items: rows.map(toSummary), total };
+};

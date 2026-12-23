@@ -11,8 +11,10 @@ export { admitGeneration } from "./admission.ts";
 export type { AdmissionInput, AdmissionOutcome } from "./admission.ts";
 export {
   findDocumentSummary,
+  listVersionsForDocument,
   queryLibrary,
   readDocumentText,
 } from "./documents.ts";
-export { findJobSummary, listJobsForDocument } from "./jobs.ts";
+export { findJobSummary, listJobsForDocument, listJobs } from "./jobs.ts";
+export { retryStage } from "./retry.ts";
 export { createDocument, deleteDocument, updateDocument } from "./writes.ts";

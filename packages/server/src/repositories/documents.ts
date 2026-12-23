@@ -1,4 +1,5 @@
 import type {
+  AudioVersion,
   DocumentQuery,
   DocumentSummary,
 } from "@readalong/shared/contracts";
@@ -408,10 +409,63 @@ const libraryFacets = async (ownerId: string) => {
 export const readDocumentText = async (
   ownerId: string,
   documentId: string,
-): Promise<{ canonicalText: string } | null> => {
+): Promise<{ canonicalText: string; hash: string } | null> => {
   const document = await prisma.document.findFirst({
     where: { id: documentId, ownerId, deletedAt: null },
-    select: { currentText: true },
+    select: { currentText: true, currentTextHash: true },
   });
-  return document === null ? null : { canonicalText: document.currentText };
+  return document === null
+    ? null
+    : {
+        canonicalText: document.currentText,
+        // The stored hash, for the detail response. Generation recomputes it
+        // from the text rather than using this one — a stored hash is a claim
+        // about the text, and the thing that binds a recording to exact words
+        // should not be taken on a claim.
+        hash: document.currentTextHash,
+      };
+};
+
+/**
+ * A document's recordings, newest first.
+ *
+ * Includes versions being deleted: §4 keeps one "listed and unusable until
+ * removal is confirmed", because the quota is released only after the delete is
+ * verified and a row that vanished optimistically would claim freed space that
+ * may still be occupied.
+ */
+export const listVersionsForDocument = async (
+  ownerId: string,
+  documentId: string,
+): Promise<AudioVersion[]> => {
+  const rows = await prisma.audioVersion.findMany({
+    where: { documentId, document: { ownerId, deletedAt: null } },
+    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    include: {
+      snapshot: { select: { hash: true } },
+      document: { select: { currentTextHash: true } },
+    },
+  });
+
+  return rows.map((row) => ({
+    id: row.id,
+    documentId: row.documentId,
+    snapshotId: row.snapshotId,
+    snapshotHash: row.snapshot.hash,
+    capability: capabilityOf(row.capability),
+    // Derived, not stored: the comparison of this recording's snapshot with the
+    // document's current text. Storing it would make every edit rewrite every
+    // version, and a missed write would leave a recording claiming to match text
+    // it does not.
+    compatibility:
+      row.snapshot.hash === row.document.currentTextHash
+        ? "CURRENT"
+        : "OUTDATED",
+    voiceId: row.voiceId,
+    languageCode: row.languageCode,
+    durationMs: row.durationMs,
+    sizeBytes: row.sizeBytes,
+    deleting: row.deleting,
+    createdAt: row.createdAt.toISOString(),
+  }));
 };

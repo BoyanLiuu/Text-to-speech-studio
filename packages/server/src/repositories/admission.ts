@@ -1,18 +1,11 @@
 import {
   isRunningJobStatus,
-  isTerminalJobStatus,
   type ApiErrorCode,
 } from "@readalong/shared/domain";
-import { aggregateStatus } from "@readalong/shared/generation";
-import {
-  COST,
-  RATE,
-  formatMicrodollars,
-  periodStart,
-} from "@readalong/shared/limits";
+import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
-import { toStages } from "./jobs.ts";
+import { readOwnerBudget } from "./budget.ts";
 
 /**
  * Admitting a generation, or refusing it.
@@ -245,41 +238,12 @@ export const admitGeneration = async (
        * ambiguous outcome disabled the product, because nothing resolves it on its
        * own. Its **reservation** still stands; that is the budget's concern, below.
        */
-      // Bounded to the accounting period, which fixes two things at once: the
-      // cap is "per calendar month" and was being spent against every job the
-      // owner ever had, and this read happens while the owner's row is locked,
-      // so an unbounded scan grows the time that lock is held along with the
-      // account's history.
-      const monthStart = periodStart();
-      const jobs = await tx.generationJob.findMany({
-        where: { ownerId: input.ownerId, createdAt: { gte: monthStart } },
-        select: {
-          reservedMicrodollars: true,
-          createdAt: true,
-          stages: {
-            select: {
-              type: true,
-              state: true,
-              attempt: true,
-              diagnosticCode: true,
-              startedAt: true,
-              endedAt: true,
-            },
-          },
-        },
-      });
+      // The same budget function retry uses, read inside the same lock. Two
+      // copies of "what has been reserved" is how the usage page and the
+      // decision that spends money stop agreeing.
+      const budget = await readOwnerBudget(tx, input.ownerId);
 
-      // `aggregateStatus` from `packages/shared`, not a restatement of it. The
-      // first version of this file carried a narrowed copy answering only "is it
-      // working" — a second definition of what a job's status means, in the one
-      // place that decides whether to spend money.
-      const statuses = jobs.map((job) => ({
-        status: aggregateStatus(toStages(job.stages)),
-        reservedMicrodollars: job.reservedMicrodollars,
-        createdAt: job.createdAt,
-      }));
-
-      const running = statuses.filter((job) =>
+      const running = budget.jobs.filter((job) =>
         isRunningJobStatus(job.status),
       ).length;
 
@@ -292,7 +256,7 @@ export const admitGeneration = async (
 
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
-      const startedToday = statuses.filter(
+      const startedToday = budget.jobs.filter(
         (job) => job.createdAt >= startOfDay,
       ).length;
       if (startedToday >= RATE.jobsPerUserPerDay) {
@@ -316,19 +280,10 @@ export const admitGeneration = async (
        * counter, so the three figures on the usage page cannot fail to add up
        * to the cap.
        */
-      const reserved = statuses
-        .filter((job) => !isTerminalJobStatus(job.status))
-        .reduce((total, job) => total + job.reservedMicrodollars, 0);
-      const consumed = statuses
-        .filter((job) => job.status === "SUCCEEDED" || job.status === "PARTIAL")
-        .reduce((total, job) => total + job.reservedMicrodollars, 0);
-      const available =
-        COST.monthlySynthesisCapMicrodollars - reserved - consumed;
-
-      if (input.reservedMicrodollars > available) {
+      if (input.reservedMicrodollars > budget.available) {
         return refuse(
           "QUOTA_EXCEEDED",
-          `This needs ${formatMicrodollars(input.reservedMicrodollars)} and only ${formatMicrodollars(Math.max(0, available))} is left this month.`,
+          `This needs ${formatMicrodollars(input.reservedMicrodollars)} and only ${formatMicrodollars(Math.max(0, budget.available))} is left this month.`,
         );
       }
 

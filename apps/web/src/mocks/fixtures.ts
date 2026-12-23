@@ -333,8 +333,17 @@ export const deriveUsage = (
     .filter((job) => !isTerminalJobStatus(job.status))
     .reduce((total, job) => total + job.reservedMicrodollars, 0);
 
+  // FAILED counts as consumed too. Money settles against a failure and is not
+  // reusable (§4, and the rule retry depends on), so leaving it out of both
+  // sides made a failed job's reservation vanish from the accounting — the usage
+  // page showed allowance that had already been spent.
   const consumed = thisPeriod
-    .filter((job) => job.status === "SUCCEEDED" || job.status === "PARTIAL")
+    .filter(
+      (job) =>
+        job.status === "SUCCEEDED" ||
+        job.status === "PARTIAL" ||
+        job.status === "FAILED",
+    )
     .reduce((total, job) => total + job.reservedMicrodollars, 0);
 
   const cap = COST.monthlySynthesisCapMicrodollars;

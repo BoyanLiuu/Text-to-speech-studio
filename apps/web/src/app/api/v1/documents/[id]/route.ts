@@ -1,5 +1,6 @@
 import {
   deletionResultSchema,
+  documentDetailSchema,
   documentSummarySchema,
   updateDocumentRequestSchema,
 } from "@readalong/shared/contracts";
@@ -12,16 +13,20 @@ import { apiError, apiOk, authorized } from "@readalong/server/http";
 import {
   deleteDocument,
   findDocumentSummary,
+  listJobsForDocument,
+  listVersionsForDocument,
+  readDocumentText,
   updateDocument,
 } from "@readalong/server/repositories";
 
 /**
  * Renaming and removing one document.
  *
- * `GET` is deliberately absent. `documentDetailSchema` requires
- * `activity: jobSummarySchema[]` and jobs have no table until slice 4 —
- * answering with an empty array would serve a document that has jobs as one
- * that has none, which the UI has no way to detect.
+ * `GET` was absent until slice 4 brought the jobs table: `documentDetailSchema`
+ * requires `activity: jobSummarySchema[]`, and answering with an empty array
+ * would have served a document that has jobs as one that has none — a lie the UI
+ * has no way to detect. It is here now because `activity` has somewhere to come
+ * from.
  *
  * The first routes to use the `context` argument, which `authorized` nearly
  * dropped: a one-parameter function is assignable to Next's two-parameter
@@ -29,6 +34,38 @@ import {
  * `params` unreachable.
  */
 type Context = { params: Promise<{ id: string }> };
+
+export const GET = authorized<Context>(async (user, _request, context) => {
+  const { id } = await context.params;
+
+  /**
+   * Four reads, and they do not depend on each other.
+   *
+   * The summary, the text, the recordings and the activity are independent
+   * queries against one document; awaiting them in sequence would cost four
+   * round trips to a pooler in another region. The ownership check is the first
+   * one's `null`, and the rest are owner-scoped in their own right, so there is
+   * no ordering requirement to respect.
+   */
+  const [summary, text, versions, activity] = await Promise.all([
+    findDocumentSummary(user.id, id),
+    readDocumentText(user.id, id),
+    listVersionsForDocument(user.id, id),
+    listJobsForDocument(user.id, id),
+  ]);
+
+  if (summary === null || text === null) {
+    return apiError("NOT_FOUND", "No such document.");
+  }
+
+  return apiOk(documentDetailSchema, {
+    document: summary,
+    currentText: text.canonicalText,
+    currentTextHash: text.hash,
+    versions,
+    activity,
+  });
+});
 
 export const PATCH = authorized<Context>(async (user, request, context) => {
   const { id } = await context.params;
