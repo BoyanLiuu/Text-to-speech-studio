@@ -175,7 +175,7 @@ export const HomeDashboard = () => {
       ) : null}
 
       <p className="text-muted-foreground text-xs">
-        Synthesis budget remaining this month:{" "}
+        Shared synthesis budget remaining this month:{" "}
         {formatMicrodollars(usage.synthesis.availableMicrodollars)} of{" "}
         {formatMicrodollars(usage.synthesis.capMicrodollars)}.
       </p>

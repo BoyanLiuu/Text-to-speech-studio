@@ -1,4 +1,5 @@
 import {
+  isRunningJobStatus,
   isTerminalJobStatus,
   type JobStatus,
   type StageState,
@@ -16,40 +17,83 @@ import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 
 /**
- * What this owner has left to spend this month.
+ * What is left to spend this month — **across every account, not this one**.
+ *
+ * `COST.monthlySynthesisCapMicrodollars` is four dollars of real Polly billing,
+ * and ARCHITECTURE.md §10 calls it the *authoritative global* cap. Until M06 it
+ * was enforced per owner by this function and displayed per owner by the usage
+ * page, so N allowlisted accounts could commit N × $4: the figure bounded a
+ * user, and the thing it exists to bound is a bill.
  *
  * Shared by admission and retry because both commit money and both must read
  * the figure **inside the same transaction that spends it** — two decisions each
- * reading "enough left" would commit more than the cap. The caller is expected
- * to have taken the owner's row lock first; this does not take it, because a
- * function that silently locks is worse than one that documents the requirement.
+ * reading "enough left" would commit more than the cap. Two *different owners*
+ * doing that is why the owner row lock is not sufficient on its own and callers
+ * take `withGlobalQuotaLock` first; this takes neither, because a function that
+ * silently locks is worse than one that documents the requirement.
  *
  * Derived from the jobs rather than held in a counter, and windowed to the
  * calendar month the cap is named for. Both of those were bugs: a counter is a
  * second answer to "what has been reserved", and the unwindowed sum made four
  * dollars of recordings refuse every request thereafter, for good.
+ *
+ * ### One read, not two
+ *
+ * Every caller needs the global money *and* one owner's jobs — admission checks
+ * at-once and daily limits per user and the budget globally. Reading those
+ * separately is two answers to "what has been reserved" again, in the file whose
+ * whole argument is that there should be one, so the jobs come back tagged with
+ * their owner and `jobsOf` slices them. The period bound keeps it small: four
+ * dollars at the planning rate is a few hundred rows a month, for everybody.
  */
-export type OwnerBudget = {
+export type BudgetJobs = readonly {
+  readonly ownerId: string;
+  readonly status: JobStatus;
+  readonly reservedMicrodollars: number;
+  readonly createdAt: Date;
+}[];
+
+export type Budget = {
   readonly reserved: number;
   readonly consumed: number;
   readonly available: number;
-  /** Status and reservation per job, reused by the caller's own limits. */
-  readonly jobs: readonly {
-    readonly status: JobStatus;
-    readonly reservedMicrodollars: number;
-    readonly createdAt: Date;
-  }[];
+  /**
+   * **Every account's** jobs this period, which is why it is not called `jobs`.
+   *
+   * Reading this where one owner's jobs were meant is a per-user limit silently
+   * applied across the product, and it is not hypothetical: the retry path got
+   * exactly that wrong while this slice was being written, because
+   * `budget.jobs.filter(isRunningJobStatus)` kept compiling and kept reading
+   * like "my running jobs". The name is the guard. Use `jobsOf` for one owner.
+   */
+  readonly allJobs: BudgetJobs;
 };
 
-export const readOwnerBudget = async (
+/** One owner's jobs out of the global set, for the per-user limits. */
+export const jobsOf = (budget: Budget, ownerId: string): BudgetJobs =>
+  budget.allJobs.filter((job) => job.ownerId === ownerId);
+
+/**
+ * How many of these jobs are working.
+ *
+ * Both limits count the same way — running, not unfinished — so a job awaiting
+ * reconciliation occupies no slot, per account or globally. Four call sites had
+ * the filter written out, and the one that matters is the global one: a copy
+ * that drifted to "not terminal" would let a single ambiguous outcome disable
+ * generation for everybody.
+ */
+export const runningCount = (jobs: BudgetJobs): number =>
+  jobs.filter((job) => isRunningJobStatus(job.status)).length;
+
+export const readBudget = async (
   tx: Prisma.TransactionClient,
-  ownerId: string,
-): Promise<OwnerBudget> => {
+): Promise<Budget> => {
   const rows = await tx.generationJob.findMany({
-    // Bounded to the accounting period, which also bounds how long the owner's
-    // row stays locked: an unbounded scan grows with the account's history.
-    where: { ownerId, createdAt: { gte: periodStart() } },
+    // Bounded to the accounting period, which also bounds how long the locks
+    // above stay held: an unbounded scan grows with the product's history.
+    where: { createdAt: { gte: periodStart() } },
     select: {
+      ownerId: true,
       reservedMicrodollars: true,
       createdAt: true,
       // `state` alone. `aggregateStatus` reads nothing else, and this query runs
@@ -61,6 +105,7 @@ export const readOwnerBudget = async (
   });
 
   const jobs = rows.map((job) => ({
+    ownerId: job.ownerId,
     // `aggregateStatus` reads only `state`, so the rest of `JobStage` is not
     // fetched. Spelled out here rather than hidden behind `toStages`, which
     // exists to build the shape the *API* returns and would need the columns.
@@ -113,24 +158,23 @@ export const readOwnerBudget = async (
     reserved,
     consumed,
     available: COST.monthlySynthesisCapMicrodollars - reserved - consumed,
-    jobs,
+    allJobs: jobs,
   };
 };
 
 /**
  * The budget outside a transaction, for routes that only report it.
  *
- * `readOwnerBudget` requires the caller to hold the owner's row lock, because
- * admission and retry *spend* against the figure and a stale read there commits
- * money twice. Reporting it has no such requirement: the estimate and the usage
- * page show a number that is true when read and may be stale a moment later,
- * which is what any figure on a dashboard is.
+ * `readBudget` requires the caller to hold both locks, because admission and
+ * retry *spend* against the figure and a stale read there commits money twice.
+ * Reporting it has no such requirement: the estimate and the usage page show a
+ * number that is true when read and may be stale a moment later, which is what
+ * any figure on a dashboard is.
  *
  * Named differently rather than taking a flag, so the two uses cannot be
  * confused at a call site.
  */
-export const reportOwnerBudget = (ownerId: string): Promise<OwnerBudget> =>
-  readOwnerBudget(prisma, ownerId);
+export const reportBudget = (): Promise<Budget> => readBudget(prisma);
 
 /**
  * The usage summary, as the page shows it.
@@ -151,7 +195,7 @@ export const readUsageSummary = async (
   ownerId: string,
 ): Promise<UsageSummary> => {
   const [budget, versions, startedToday] = await Promise.all([
-    reportOwnerBudget(ownerId),
+    reportBudget(),
     prisma.audioVersion.aggregate({
       // EVERY version that still exists, including ones marked `deleting`.
       //
@@ -161,7 +205,15 @@ export const readUsageSummary = async (
       // `deleteDocument` reports as released, which inverted the rule: the quota
       // showed space freed at the moment of marking, before anything had been
       // removed.
-      where: { document: { ownerId, deletedAt: null } },
+      //
+      // And every *account's*, not this one's. The gigabyte is one S3 bucket
+      // (ARCHITECTURE.md §10 allocates "$1; 1 GB private quota"), so scoping
+      // this to the owner reported a quota that nothing enforced and would have
+      // let N accounts fill N gigabytes. The per-document breakdown on
+      // `/usage/detail` stays the owner's — "what do I delete" is a question
+      // only about your own recordings — and the page accounts for the
+      // difference rather than showing two totals that disagree.
+      where: { document: { deletedAt: null } },
       _sum: { sizeBytes: true },
     }),
     prisma.generationJob.count({

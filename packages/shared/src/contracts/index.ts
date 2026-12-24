@@ -157,20 +157,50 @@ export type JobList = z.infer<typeof jobListSchema>;
  * `reserved` is money committed to work that has not settled. It is why
  * `available` is not `cap - consumed`: a job in flight has already spent its
  * worst case as far as admission is concerned.
+ *
+ * ### These are SHARED figures, not this account's
+ *
+ * `synthesis` and `storage` describe one allowance across every allowlisted
+ * account — ARCHITECTURE.md §10 calls the four dollars "authoritative global"
+ * and allocates a single "1 GB private quota", because both are one real bill
+ * and one real bucket. Until M06 both implementations reported and enforced
+ * them per owner, which bounded a user rather than the thing being paid for.
+ *
+ * They are shared because **admission spends them shared**. A per-account figure
+ * beside a refusal that cited the shared pot is the dashboard disagreeing with
+ * the decision that spends money, which is worse than no dashboard.
+ *
+ * `jobsToday` is the exception and genuinely per account: `RATE.jobsPerUserPerDay`
+ * is written per user.
+ *
+ * **The mock answers these with one account's data.** It is a single browser
+ * holding one identity's fixtures and cannot model a pot shared with accounts it
+ * has never seen. For one account the two agree exactly, and no test can
+ * distinguish them, because the mock never has a second account live at once.
+ * Written down rather than papered over with cross-identity accounting in a
+ * harness.
  */
 export const usageSummarySchema = z.object({
   period: z.string().regex(/^\d{4}-\d{2}$/, "expected YYYY-MM"),
+  /** Shared across every account. See above. */
   synthesis: z.object({
     capMicrodollars: z.number().int().nonnegative(),
     consumedMicrodollars: z.number().int().nonnegative(),
     reservedMicrodollars: z.number().int().nonnegative(),
     availableMicrodollars: z.number().int().nonnegative(),
   }),
+  /**
+   * Shared across every account, so `usedBytes` may exceed the total of the
+   * caller's own documents on `/usage/detail`. The difference is other
+   * accounts' recordings, and the page shows it rather than letting its two
+   * figures disagree.
+   */
   storage: z.object({
     quotaBytes: z.number().int().nonnegative(),
     usedBytes: z.number().int().nonnegative(),
     reservedBytes: z.number().int().nonnegative(),
   }),
+  /** Per account, unlike the two above. */
   jobsToday: z.object({
     used: z.number().int().nonnegative(),
     limit: z.number().int().nonnegative(),

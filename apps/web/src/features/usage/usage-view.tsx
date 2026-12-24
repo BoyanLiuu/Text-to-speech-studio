@@ -154,6 +154,20 @@ export const UsageView = () => {
     pageStart + STORAGE_PAGE_SIZE,
   );
   /**
+   * The shared meter minus this account's recordings.
+   *
+   * `summary.storage.usedBytes` is the whole gigabyte across every allowlisted
+   * account, because that is what admission enforces; `storage.totalBytes` is
+   * this account's own, because "what do I delete" is only ever about your own
+   * recordings. Clamped at zero: the two come from separate queries a moment
+   * apart, and a recording deleted between them would otherwise render a
+   * negative remainder.
+   */
+  const othersBytes = Math.max(
+    0,
+    summary.storage.usedBytes - storage.totalBytes,
+  );
+  /**
    * Any failure, not only a refusal the API envelope describes.
    *
    * It used to read `instanceof ApiRequestError`, so a contract error or a
@@ -179,8 +193,12 @@ export const UsageView = () => {
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold">Synthesis</h2>
+        <p className="text-muted-foreground text-sm">
+          One allowance, shared with everyone on the allowlist. A generation is
+          refused when the shared pot is empty, whatever this account has spent.
+        </p>
         <Meter
-          label="Spent and committed this month"
+          label="Spent and committed this month, across every account"
           used={
             summary.synthesis.consumedMicrodollars +
             summary.synthesis.reservedMicrodollars
@@ -215,11 +233,25 @@ export const UsageView = () => {
       <section className="space-y-3">
         <h2 className="text-sm font-semibold">Storage</h2>
         <Meter
-          label="Used"
+          label="Used across every account"
           used={summary.storage.usedBytes}
           total={summary.storage.quotaBytes}
           format={formatBytes}
         />
+
+        {/*
+          The meter above is the shared gigabyte; the breakdown below is this
+          account's recordings. Without this line the two disagree on screen and
+          a reader concludes the page is broken — the same self-contradiction the
+          orphan figures exist to prevent, one scope up. Shown only when there is
+          a difference to explain.
+        */}
+        {othersBytes > 0 ? (
+          <p className="text-muted-foreground text-sm">
+            {formatBytes(othersBytes)} of that belongs to other accounts. The
+            breakdown below is yours.
+          </p>
+        ) : null}
 
         {storage.orphanedVersionIds.length > 0 ? (
           <Alert>

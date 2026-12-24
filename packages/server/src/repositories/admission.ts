@@ -1,11 +1,9 @@
-import {
-  isRunningJobStatus,
-  type ApiErrorCode,
-} from "@readalong/shared/domain";
+import { type ApiErrorCode } from "@readalong/shared/domain";
 import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
-import { readOwnerBudget } from "./budget.ts";
+import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { withGlobalQuotaLock } from "./locks.ts";
 
 /**
  * Admitting a generation, or refusing it.
@@ -103,8 +101,14 @@ export const admitGeneration = async (
 ): Promise<AdmissionOutcome> =>
   prisma.$transaction(
     async (tx) => {
-      // The lock. Everything below reads and writes under it, so no two
-      // admissions for this owner can interleave.
+      // The shared allowance first, always, and before the owner's row. The
+      // cap is one bill across every account, so the row lock below cannot
+      // serialize it; the fixed order is what keeps the two locks from
+      // deadlocking. See `locks.ts`.
+      await withGlobalQuotaLock(tx);
+
+      // The owner's lock. Everything below reads and writes under both, so no
+      // two admissions for this owner can interleave.
       //
       // `$queryRaw` because Prisma has no `FOR UPDATE`, and qualified because the
       // runtime connection's `search_path` does not include this schema.
@@ -238,25 +242,42 @@ export const admitGeneration = async (
        * ambiguous outcome disabled the product, because nothing resolves it on its
        * own. Its **reservation** still stands; that is the budget's concern, below.
        */
-      // The same budget function retry uses, read inside the same lock. Two
+      // The same budget function retry uses, read inside the same locks. Two
       // copies of "what has been reserved" is how the usage page and the
       // decision that spends money stop agreeing.
-      const budget = await readOwnerBudget(tx, input.ownerId);
+      const budget = await readBudget(tx);
+      const ownJobs = jobsOf(budget, input.ownerId);
 
-      const running = budget.jobs.filter((job) =>
-        isRunningJobStatus(job.status),
-      ).length;
-
-      if (running >= RATE.concurrentJobsPerUser) {
+      if (runningCount(ownJobs) >= RATE.concurrentJobsPerUser) {
         return refuse(
           "CONCURRENCY_EXCEEDED",
           `${RATE.concurrentJobsPerUser} generations are already running. Wait for one to finish — this is a limit on at-once, not on today.`,
         );
       }
 
+      /**
+       * The global at-once limit, which had never been enforced.
+       *
+       * `RATE.concurrentJobsGlobal` is three and was defined in
+       * `packages/shared` and read by nothing: with two allowed per user, four
+       * accounts could have eight provider calls outstanding against a limit of
+       * three. It protects the provider's throughput rather than the bill, which
+       * is why it is a "try again shortly" like the per-user one and not a
+       * refusal the user can do anything about.
+       *
+       * Counted by the same `runningCount` as the per-user limit, so the two
+       * cannot drift apart on what "in flight" means.
+       */
+      if (runningCount(budget.allJobs) >= RATE.concurrentJobsGlobal) {
+        return refuse(
+          "CONCURRENCY_EXCEEDED",
+          `${RATE.concurrentJobsGlobal} generations are already running across every account, which is the shared limit. Wait for one to finish.`,
+        );
+      }
+
       const startOfDay = new Date();
       startOfDay.setUTCHours(0, 0, 0, 0);
-      const startedToday = budget.jobs.filter(
+      const startedToday = ownJobs.filter(
         (job) => job.createdAt >= startOfDay,
       ).length;
       if (startedToday >= RATE.jobsPerUserPerDay) {

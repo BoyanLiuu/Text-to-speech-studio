@@ -48,7 +48,8 @@ export const UsageMeter = ({ usage }: { usage: UsageSummary }) => {
       <CardHeader>
         <CardTitle>This month</CardTitle>
         <CardDescription>
-          {usage.period} · cap {formatMicrodollars(synthesis.capMicrodollars)}
+          {usage.period} · {formatMicrodollars(synthesis.capMicrodollars)}{" "}
+          shared with everyone on the allowlist
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -91,7 +92,7 @@ export const UsageMeter = ({ usage }: { usage: UsageSummary }) => {
 
         <dl className="space-y-1 text-xs">
           <div className="flex justify-between">
-            <dt className="text-muted-foreground">Storage</dt>
+            <dt className="text-muted-foreground">Storage (shared)</dt>
             <dd>
               {formatBytes(storage.usedBytes)} of{" "}
               {formatBytes(storage.quotaBytes)}

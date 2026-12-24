@@ -1,14 +1,14 @@
 import type { StageType } from "@readalong/shared/domain";
 import {
   isRetryableStageState,
-  isRunningJobStatus,
   type ApiErrorCode,
   type StageState,
 } from "@readalong/shared/domain";
 import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
-import { readOwnerBudget } from "./budget.ts";
+import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { withGlobalQuotaLock } from "./locks.ts";
 
 /**
  * Retrying one stage of a failed job.
@@ -49,6 +49,12 @@ export const retryStage = async (input: {
 }): Promise<RetryOutcome> =>
   prisma.$transaction(
     async (tx) => {
+      // Global before owner, the same order admission uses. A retry commits one
+      // more stage's worth against the shared cap, so it needs the same
+      // serialization — and taking the two locks in the opposite order here
+      // would be the deadlock.
+      await withGlobalQuotaLock(tx);
+
       const locked = await tx.$queryRaw<{ id: string }[]>`
         SELECT id FROM "text_to_speech_studio"."users"
         WHERE id = ${input.ownerId}::uuid
@@ -109,7 +115,8 @@ export const retryStage = async (input: {
        * exactly this.
        */
       const perStage = job.perStageMicrodollars;
-      const budget = await readOwnerBudget(tx, input.ownerId);
+      const budget = await readBudget(tx);
+      const ownJobs = jobsOf(budget, input.ownerId);
       if (perStage > budget.available) {
         return refuse(
           "QUOTA_EXCEEDED",
@@ -127,13 +134,20 @@ export const retryStage = async (input: {
        * synthesizing the same text. That is what `DUPLICATE_IN_FLIGHT` exists to
        * prevent, enforced in one place and not the other.
        */
-      const running = budget.jobs.filter((other) =>
-        isRunningJobStatus(other.status),
-      ).length;
-      if (running >= RATE.concurrentJobsPerUser) {
+      if (runningCount(ownJobs) >= RATE.concurrentJobsPerUser) {
         return refuse(
           "CONCURRENCY_EXCEEDED",
           `${RATE.concurrentJobsPerUser} generations are already running. Wait for one to finish — this is a limit on at-once, not on today.`,
+        );
+      }
+
+      // The shared at-once limit, applied here for the same reason the per-user
+      // one is: a retry puts a stage back into the running set, so a retry that
+      // skipped it is a fourth concurrent provider call against a limit of three.
+      if (runningCount(budget.allJobs) >= RATE.concurrentJobsGlobal) {
+        return refuse(
+          "CONCURRENCY_EXCEEDED",
+          `${RATE.concurrentJobsGlobal} generations are already running across every account, which is the shared limit. Wait for one to finish.`,
         );
       }
 

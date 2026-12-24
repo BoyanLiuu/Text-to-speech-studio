@@ -10,7 +10,7 @@ import {
 import { TEXT } from "@readalong/shared/limits";
 import { describeEstimate, findVoice } from "@readalong/shared/voices";
 import { apiError, apiOk, authorized } from "@readalong/server/http";
-import { reportOwnerBudget } from "@readalong/server/repositories";
+import { reportBudget } from "@readalong/server/repositories";
 
 /**
  * What a generation of this text would cost.
@@ -20,10 +20,14 @@ import { reportOwnerBudget } from "@readalong/server/repositories";
  * has to be visible while it can still change something. Nothing is written and
  * nothing is reserved.
  *
- * The allowance comes from `reportOwnerBudget`, which reads without the owner
- * lock. That is correct here and would not be in admission: a figure shown on
- * screen is true when read and may be stale a moment later, while a figure
- * *spent against* must be read in the transaction that spends it.
+ * The allowance comes from `reportBudget`, which reads without either of the
+ * locks admission takes. That is correct here and would not be there: a figure
+ * shown on screen is true when read and may be stale a moment later, while a
+ * figure *spent against* must be read in the transaction that spends it.
+ *
+ * It is the **shared** allowance, across every allowlisted account, because that
+ * is the figure admission compares against. Quoting this account's own remaining
+ * would price a generation the server then refuses.
  */
 export const POST = authorized(async (user, request) => {
   const declared = Number(request.headers.get("content-length") ?? "0");
@@ -91,7 +95,7 @@ export const POST = authorized(async (user, request) => {
     );
   }
 
-  const budget = await reportOwnerBudget(user.id);
+  const budget = await reportBudget();
 
   return apiOk(
     estimateResponseSchema,
