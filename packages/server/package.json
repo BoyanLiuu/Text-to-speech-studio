@@ -16,6 +16,7 @@
     "generate": "prisma generate",
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
+    "worker": "node --experimental-strip-types scripts/worker.ts",
     "verify:db": "vitest run --config vitest.database.config.ts",
     "seed": "node --experimental-strip-types --env-file-if-exists=../../.env scripts/seed-identities.ts"
   },
