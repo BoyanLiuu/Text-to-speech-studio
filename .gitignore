@@ -21,3 +21,6 @@ test-results
 # Committing it would mean reviewing thousands of generated lines and, worse,
 # letting it drift from the schema it claims to describe.
 packages/server/src/generated/
+
+# Generated audio and marks. Real files, never committed; ASSET_ROOT points here.
+.assets/
