@@ -71,6 +71,32 @@ describe("filesystemAssetStore", () => {
     );
   });
 
+  it("reports an absent asset as null rather than throwing", async () => {
+    // "The row says this exists and the bytes do not" is a reachable state, not
+    // an exception — somebody deleted the asset root. S3's HeadObject answers
+    // the same way, so the port does not change shape at M09.
+    expect(await store.size("owners/a/versions/gone/audio.m4a")).toBeNull();
+  });
+
+  it("reports the size of an asset that is there", async () => {
+    await store.put("owners/a/versions/e/audio.m4a", bytes("12345"));
+    expect(await store.size("owners/a/versions/e/audio.m4a")).toBe(5);
+  });
+
+  it("reads an inclusive byte range", async () => {
+    // Inclusive, like the HTTP header and like S3 — so the arithmetic at the
+    // call site is the one the protocol describes.
+    const key = "owners/a/versions/f/audio.m4a";
+    await store.put(key, bytes("0123456789"));
+
+    const stream = await store.openRange(key, 2, 5);
+    const chunks: Uint8Array[] = [];
+    for await (const chunk of stream as unknown as AsyncIterable<Uint8Array>) {
+      chunks.push(chunk);
+    }
+    expect(new TextDecoder().decode(Buffer.concat(chunks))).toBe("2345");
+  });
+
   it("treats removing an absent asset as success", async () => {
     // §4 requires the delete to be idempotent: the two-phase removal can be
     // retried after a crash between deleting the object and recording it gone.

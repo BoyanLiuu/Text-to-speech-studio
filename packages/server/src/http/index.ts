@@ -9,3 +9,4 @@
  */
 export { authorized } from "./authorized.ts";
 export { apiError, apiOk } from "./responses.ts";
+export { parseRange, type RangeRequest } from "./range.ts";

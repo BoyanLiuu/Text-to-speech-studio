@@ -7,7 +7,8 @@
     "./database": "./src/database/index.ts",
     "./http": "./src/http/index.ts",
     "./identity": "./src/identity/resolve.ts",
-    "./repositories": "./src/repositories/index.ts"
+    "./repositories": "./src/repositories/index.ts",
+    "./storage": "./src/storage/index.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

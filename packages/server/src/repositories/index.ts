@@ -8,6 +8,7 @@
  * reading a file.
  */
 export { admitGeneration } from "./admission.ts";
+export { findServableAsset, type ServableAsset } from "./assets.ts";
 export {
   claimStage,
   completeStageWithAsset,

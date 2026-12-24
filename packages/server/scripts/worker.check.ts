@@ -113,6 +113,15 @@ const memoryStore = (): AssetStore & { keys: Set<string> } => {
     async remove(key) {
       keys.delete(key);
     },
+    // The worker never reads or seeks; serving is the route's job. Throwing
+    // rather than returning something empty, so a future caller that does reach
+    // for these finds out here instead of being handed zero bytes.
+    async size() {
+      throw new Error("the test store does not serve");
+    },
+    async openRange() {
+      throw new Error("the test store does not serve");
+    },
   };
 };
 

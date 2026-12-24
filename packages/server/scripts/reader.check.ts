@@ -76,11 +76,16 @@ describe("readReaderBundle", () => {
       // says "false for everything but the committed fixture", which was phase 1.
       expect(bundle?.snapshotIsExact).toBe(true);
       expect(bundle?.version.compatibility).toBe("CURRENT");
-      // No assets before M09, and the reason says so rather than the URLs
-      // simply being empty.
+      // This fixture's version has no assets — nothing ran a worker for it — and
+      // the reason says so rather than the URLs simply being empty. A version
+      // WITH assets is covered in `apps/web`'s asset check, where the bytes are.
       expect(bundle?.audioUrl).toBeNull();
       expect(bundle?.unavailable).toBe("ASSETS_PENDING");
-      expect(bundle?.synthetic).toBe(false);
+      // True for everything this backend produces: the local provider is macOS
+      // `say`, not Polly. It stops being a constant at M10, when the engine
+      // becomes something the version records rather than something the reader
+      // infers from which milestone it is.
+      expect(bundle?.synthetic).toBe(true);
     } finally {
       await prisma.document.deleteMany({ where: { id: documentId } });
     }

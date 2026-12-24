@@ -6,6 +6,7 @@ import type {
 } from "@readalong/shared/contracts";
 import {
   VERSION_CAPABILITIES,
+  type AssetType,
   type VersionCapability,
 } from "@readalong/shared/domain";
 import {
@@ -617,14 +618,20 @@ export const listVersionsForDocument = (
  * than the document's current text standing in for them. The first thing in this
  * milestone the real API can claim and the mock cannot.
  *
- * `audioUrl` and `marksUrl` are **always null**, because there are no assets to
- * point at. `Asset` is §7's table and arrives at M09 with the storage to hold
- * them; until then `unavailable` carries the reason, which the reader already
- * handles — it renders the transport inert rather than pretending to play.
+ * `audioUrl` and `marksUrl` point at this app's own asset route while the files
+ * live on the filesystem. At M09 they become short-lived presigned S3 URLs and
+ * the browser fetches them directly — ARCHITECTURE.md §1 is explicit that the
+ * "web never proxies audio", so the route they currently point at is a local
+ * stand-in for a signed URL and not the shape this ends in.
  *
- * `synthetic` is false: that flag means "a locally produced development fixture
- * rather than provider output", and this backend produces nothing locally. Only
- * the bundled demo is synthetic, and it is served from static files.
+ * `synthetic` is **true**, because it is. The local provider is macOS `say`, not
+ * Polly: real speech with measured timings, and still a development fixture. The
+ * flag exists so the reader can say so rather than presenting it as provider
+ * output, which is the same claim the bundled demo's manifest makes.
+ *
+ * `unavailable` distinguishes the three states the reader must tell apart: no
+ * assets yet (the worker has not finished), assets being removed, and a
+ * recording it can actually open. It is null only in the last case.
  */
 export const readReaderBundle = async (
   ownerId: string,
@@ -635,9 +642,36 @@ export const readReaderBundle = async (
     include: {
       snapshot: { select: { id: true, text: true, hash: true } },
       document: { select: { id: true, title: true, currentTextHash: true } },
+      assets: { select: { type: true, storageKey: true, state: true } },
     },
   });
   if (version === null) return null;
+
+  /**
+   * The URL for one asset, or null when there is none to point at.
+   *
+   * The filename comes from the stored key rather than from a guess, because the
+   * extension is the only record of the container format — `audioExtensionFor`
+   * reads it back off this URL, and a name that disagrees with the bytes is a
+   * download that will not open.
+   *
+   * An asset being removed is not served. §4 keeps a version "listed and
+   * unusable until removal is confirmed", and handing out a URL for a file that
+   * is on its way out is the unusable half not being honoured.
+   */
+  const urlFor = (type: AssetType): string | null => {
+    const asset = version.assets.find(
+      (candidate) => candidate.type === type && candidate.state === "READY",
+    );
+    if (asset === undefined) return null;
+    const filename = asset.storageKey.split("/").pop();
+    return filename === undefined
+      ? null
+      : `/api/v1/audio-versions/${version.id}/assets/${filename}`;
+  };
+
+  const audioUrl = urlFor("AUDIO");
+  const marksUrl = urlFor("MARKS");
 
   return {
     version: toAudioVersion(version),
@@ -650,13 +684,18 @@ export const readReaderBundle = async (
     snapshotText: version.snapshot.text,
     snapshotHash: version.snapshot.hash,
     snapshotIsExact: true,
-    audioUrl: null,
-    marksUrl: null,
-    unavailable: version.deleting ? "ASSETS_DELETED" : "ASSETS_PENDING",
-    // Null rather than the job's estimate. §6 wants the asset's own duration,
-    // and an estimate presented as a measurement is how subtitle exports end up
-    // with cue times nothing can honour.
-    durationMs: null,
-    synthetic: false,
+    audioUrl,
+    marksUrl,
+    unavailable: version.deleting
+      ? "ASSETS_DELETED"
+      : audioUrl === null && marksUrl === null
+        ? "ASSETS_PENDING"
+        : null,
+    // The asset's own measured duration, not the job's estimate. §6 asks for the
+    // former, and an estimate presented as a measurement is how subtitle exports
+    // end up with cue times nothing can honour. Null until the audio stage lands,
+    // which is also what a marks-only recording reports forever.
+    durationMs: version.durationMs,
+    synthetic: true,
   };
 };

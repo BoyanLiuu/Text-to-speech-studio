@@ -1,6 +1,8 @@
+import { createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve, sep } from "node:path";
+import { Readable } from "node:stream";
 import { storageEnv } from "./env.ts";
 
 /**
@@ -30,6 +32,35 @@ export type AssetStore = {
   read(key: string): Promise<Uint8Array>;
   /** Idempotent: removing what is not there is a success, per §4. */
   remove(key: string): Promise<void>;
+
+  /**
+   * Bytes stored under this key now, or `null` when there is nothing there.
+   *
+   * Null rather than a throw, because "the row says this exists and the bytes do
+   * not" is a reachable state, not an exception: the asset root is a directory
+   * somebody can delete while the database remembers everything. S3's
+   * `HeadObject` answers the same way — a 404 for a missing key — so the port
+   * does not change shape at M09.
+   */
+  size(key: string): Promise<number | null>;
+
+  /**
+   * A byte range, as a stream.
+   *
+   * Here because an audio element seeks, and a seek is a `Range` request. Whole-
+   * file reads would make every seek re-send the entire recording, and holding a
+   * ten-megabyte file in memory per concurrent listener is the other half of the
+   * same mistake.
+   *
+   * `end` is **inclusive**, matching both HTTP's `Range` header and S3's — so
+   * the arithmetic at the call site is the same one the protocol describes, and
+   * nobody has to remember which of the three conventions this layer chose.
+   */
+  openRange(
+    key: string,
+    start: number,
+    end: number,
+  ): Promise<ReadableStream<Uint8Array>>;
 };
 
 /**
@@ -90,5 +121,25 @@ export const filesystemAssetStore: AssetStore = {
     // idempotent because the two-phase removal may be retried after a crash
     // between deleting the object and recording that it is gone.
     await rm(assetPath(key), { force: true });
+  },
+
+  async size(key) {
+    try {
+      return (await stat(assetPath(key))).size;
+    } catch (error) {
+      // Only a missing file is an answer; anything else — a permission problem,
+      // a broken mount — is a fault this layer must not flatten into "absent",
+      // because that would report a storage outage as an empty library.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+  },
+
+  async openRange(key, start, end) {
+    // `createReadStream`'s `end` is inclusive too, so no adjustment — stated
+    // because the off-by-one here would be a truncated final chunk, which some
+    // decoders tolerate and others fail on, making it look intermittent.
+    const stream = createReadStream(assetPath(key), { start, end });
+    return Readable.toWeb(stream) as ReadableStream<Uint8Array>;
   },
 };
