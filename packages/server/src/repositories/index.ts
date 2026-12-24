@@ -37,9 +37,4 @@ export {
   listRecentJobs,
 } from "./jobs.ts";
 export { retryStage } from "./retry.ts";
-export {
-  createDocument,
-  deleteAudioVersion,
-  deleteDocument,
-  updateDocument,
-} from "./writes.ts";
+export { createDocument, updateDocument } from "./writes.ts";

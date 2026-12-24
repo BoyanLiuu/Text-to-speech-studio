@@ -1,5 +1,6 @@
 import type { DocumentSummary } from "@readalong/shared/contracts";
 import { searchKey, titleSortKey } from "@readalong/shared/library";
+import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 
 /**
@@ -139,10 +140,18 @@ export const deleteDocument = async (input: {
     where: { id: input.documentId, ownerId: input.ownerId, deletedAt: null },
     select: {
       id: true,
-      // `deleting: false` only. A version already mid-release has had its bytes
-      // counted once; counting them again here would report freed quota twice
-      // over. Inert until M09 sets the flag, and wrong from the moment it does.
-      versions: { where: { deleting: false }, select: { sizeBytes: true } },
+      /**
+       * EVERY version, including ones already marked `deleting`.
+       *
+       * The filter used to be `deleting: false`, on the reasoning that a version
+       * mid-release "has had its bytes counted once". It has not: marking
+       * reports `releasedBytes: 0` and leaves the version in the quota sum —
+       * `readUsageSummary` counts every version that still exists, deliberately,
+       * because §4 releases the quota only once removal is confirmed. So a
+       * marked version's bytes have never been reported released, and leaving
+       * them out here under-reported what deleting the document frees.
+       */
+      versions: { select: { id: true, sizeBytes: true } },
     },
   });
   if (document === null) return null;
@@ -161,66 +170,143 @@ export const deleteDocument = async (input: {
 };
 
 /**
- * Remove one recording, in the two phases its callers already speak.
+ * The keys of every file under a document, for the caller about to delete them.
  *
- * §4 wants the quota released only once removal is **confirmed**, and the
- * clients implement exactly that: `document-detail.tsx` and `usage-view.tsx`
- * each issue a DELETE to mark, then a second with `?confirm=true`. The first
- * version of this function ignored the parameter and hard-deleted on the first
- * call — so the confirm answered 404, `apiDelete` threw, the document page
- * reported a failure for a delete that had fully succeeded, and "Free N bytes"
- * on the usage page removed one recording, threw, and abandoned the rest.
- *
- * It was written from §4 and the architecture doc without reading the callers.
- * The protocol was already there to be matched.
- *
- * There is no storage call between the phases before M09, and the phases are
- * still real: the mark sets a column the reader and the usage page both honour,
- * and the confirm is where the row goes.
- *
- * Jobs are deliberately NOT touched. They are the accounting record of what was
- * spent, and §4 keeps that after the asset is gone.
+ * Read before the document is soft-deleted, because `readVersionAssetKeys` and
+ * every other owner-scoped read filter on `deletedAt: null` — afterwards nothing
+ * can find them, and the bytes become orphans charged to a quota with no row to
+ * release them.
  */
-export const deleteAudioVersion = async (input: {
+export const readDocumentAssetKeys = (input: {
+  ownerId: string;
+  documentId: string;
+}): Promise<string[]> =>
+  readAssetKeys({
+    audioVersion: {
+      document: {
+        id: input.documentId,
+        ownerId: input.ownerId,
+        deletedAt: null,
+      },
+    },
+  });
+
+/**
+ * Phase one of removing a recording: say it is going, delete nothing.
+ *
+ * The protocol as a whole lives on `removeAudioVersion` in `assets/removal.ts`,
+ * which is what owns the order; this is only the mark. Saying so because this
+ * docblock used to describe both phases while sitting on a function that
+ * performs one.
+ *
+ * Marking is not a formality. The version's `deleting` flag is what the reader
+ * and the usage page honour, and the assets' state is what the serving route
+ * filters on — together they are §4's "listed and unusable until removal is
+ * confirmed". Nothing is released here, because nothing is gone.
+ *
+ * Jobs are deliberately NOT touched, here or in the confirm. They are the
+ * accounting record of what was spent, and §4 keeps that after the asset is gone.
+ *
+ * Returns `null` when there is no such recording for this owner, so the caller
+ * can answer NOT_FOUND without a second read.
+ */
+export const markAudioVersionDeleting = async (input: {
   ownerId: string;
   versionId: string;
-  confirm: boolean;
-}): Promise<{
-  state: "DELETING" | "REMOVED";
-  releasedBytes: number;
-} | null> => {
+}): Promise<boolean> => {
   const version = await prisma.audioVersion.findFirst({
     where: {
       id: input.versionId,
       document: { ownerId: input.ownerId, deletedAt: null },
     },
-    select: { id: true, sizeBytes: true, deleting: true },
+    select: { id: true, deleting: true },
   });
-  if (version === null) return null;
+  if (version === null) return false;
 
-  if (!input.confirm) {
-    // Already marked and asked again without confirming: a retry of the
-    // removal, not a re-mark. Without this a version whose confirm never landed
-    // — a rejected request, a closed tab, a reload between the two calls — is
-    // stranded: unplayable, undeletable, and still counted in storage.
-    if (version.deleting) {
-      return { state: "DELETING", releasedBytes: 0 };
-    }
+  // Already marked and asked again: a retry of the removal, not a re-mark, and
+  // not an error. Without tolerating it a version whose confirm never landed —
+  // a rejected request, a closed tab, a reload between the two calls — is
+  // stranded: unplayable, undeletable, and still counted in storage.
+  //
+  // Whether this call did the marking or found it done is not reported, because
+  // no caller can act on the difference: the answer is DELETING either way.
+  if (version.deleting) return true;
 
-    await prisma.audioVersion.update({
+  // Both halves, in one transaction. Marking only one leaves the other saying
+  // this recording is fine.
+  await prisma.$transaction([
+    prisma.audioVersion.update({
       where: { id: version.id },
       data: { deleting: true },
-    });
-    // Nothing released yet. Reporting the bytes here is how a quota shows space
-    // freed that storage may still be holding.
-    return { state: "DELETING", releasedBytes: 0 };
-  }
+    }),
+    prisma.asset.updateMany({
+      where: { audioVersionId: version.id },
+      data: { state: "DELETING" },
+    }),
+  ]);
+
+  return true;
+};
+
+/**
+ * Asset keys for whatever `where` selects.
+ *
+ * Private, with both public readers below supplying their own owner filter. One
+ * query because the two differ only in how they reach the owner, and two copies
+ * of "which bytes belong to this person" is one of them being wrong later.
+ */
+const readAssetKeys = async (
+  where: Prisma.AssetWhereInput,
+): Promise<string[]> => {
+  const assets = await prisma.asset.findMany({
+    where,
+    select: { storageKey: true },
+  });
+  return assets.map((asset) => asset.storageKey);
+};
+
+/**
+ * The keys of a recording's files, for the caller that is about to delete them.
+ *
+ * Read before the rows go, because once the rows are gone nothing knows where
+ * the bytes were — which is how an orphan becomes permanent.
+ */
+export const readVersionAssetKeys = (input: {
+  ownerId: string;
+  versionId: string;
+}): Promise<string[]> =>
+  readAssetKeys({
+    audioVersionId: input.versionId,
+    audioVersion: { document: { ownerId: input.ownerId, deletedAt: null } },
+  });
+
+/**
+ * Remove the rows, once the bytes are gone.
+ *
+ * Called only after storage has confirmed the delete, which is the whole of §4's
+ * "perform idempotent S3 delete, confirm then release quota and mark removed".
+ * The quota is summed from these rows, so removing them IS the release — and
+ * doing it before the bytes are gone is the product claiming space it has not
+ * freed.
+ */
+export const purgeAudioVersion = async (input: {
+  ownerId: string;
+  versionId: string;
+}): Promise<{ releasedBytes: number } | null> => {
+  const version = await prisma.audioVersion.findFirst({
+    where: {
+      id: input.versionId,
+      document: { ownerId: input.ownerId, deletedAt: null },
+    },
+    select: { id: true, sizeBytes: true },
+  });
+  if (version === null) return null;
 
   // `deleteMany`, not `delete`: the lookup above is a read on a non-unique
   // predicate, so two concurrent confirms both pass it and `delete` throws
   // P2025 at the loser — a Next 500 and an `ApiContractError` in the browser
   // instead of the NOT_FOUND this function promises. The same reason
-  // `updateDocument` uses `updateMany`.
+  // `updateDocument` uses `updateMany`. The assets cascade.
   const { count } = await prisma.audioVersion.deleteMany({
     where: {
       id: version.id,
@@ -229,5 +315,5 @@ export const deleteAudioVersion = async (input: {
   });
   if (count === 0) return null;
 
-  return { state: "REMOVED", releasedBytes: version.sizeBytes };
+  return { releasedBytes: version.sizeBytes };
 };

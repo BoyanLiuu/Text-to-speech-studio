@@ -2,12 +2,8 @@ import { searchKey, titleSortKey } from "@readalong/shared/library";
 import { admitDraft } from "@readalong/shared/text";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { prisma } from "../src/database/index.ts";
-import {
-  createDocument,
-  deleteAudioVersion,
-  deleteDocument,
-  updateDocument,
-} from "../src/repositories/writes.ts";
+import { removeAudioVersion, removeDocument } from "../src/assets/removal.ts";
+import { createDocument, updateDocument } from "../src/repositories/writes.ts";
 import {
   findDocumentSummary,
   queryLibrary,
@@ -197,7 +193,7 @@ describe("updateDocument", () => {
   });
 });
 
-describe("deleteAudioVersion", () => {
+describe("removeAudioVersion", () => {
   it("removes one recording, releases its bytes, and keeps the rest", async () => {
     const admitted = await draft("Two Recordings", "Text with two takes.");
     const created = await createDocument({
@@ -249,7 +245,7 @@ describe("deleteAudioVersion", () => {
       // removal is confirmed (§4), and reporting bytes here is how a quota shows
       // space freed that storage may still hold.
       expect(
-        await deleteAudioVersion({
+        await removeAudioVersion({
           ownerId,
           versionId: first.id,
           confirm: false,
@@ -267,7 +263,7 @@ describe("deleteAudioVersion", () => {
       // re-mark: a version whose confirm never landed would otherwise be
       // stranded — unplayable, undeletable, still counted in storage.
       expect(
-        await deleteAudioVersion({
+        await removeAudioVersion({
           ownerId,
           versionId: first.id,
           confirm: false,
@@ -275,7 +271,7 @@ describe("deleteAudioVersion", () => {
       ).toEqual({ state: "DELETING", releasedBytes: 0 });
 
       expect(
-        await deleteAudioVersion({
+        await removeAudioVersion({
           ownerId,
           versionId: first.id,
           confirm: true,
@@ -293,7 +289,7 @@ describe("deleteAudioVersion", () => {
 
       // A second confirm releases nothing a second time.
       expect(
-        await deleteAudioVersion({
+        await removeAudioVersion({
           ownerId,
           versionId: first.id,
           confirm: true,
@@ -345,7 +341,7 @@ describe("deleteAudioVersion", () => {
       });
 
       expect(
-        await deleteAudioVersion({
+        await removeAudioVersion({
           ownerId: strangerId,
           versionId: version.id,
           confirm: false,
@@ -401,7 +397,7 @@ describe("findDocumentSummary", () => {
   });
 });
 
-describe("deleteDocument", () => {
+describe("removeDocument", () => {
   it("soft-deletes, reports the bytes, and hides it from the library", async () => {
     const admitted = await draft("To Remove", "Text that will be removed.");
     const created = await createDocument({
@@ -434,7 +430,7 @@ describe("deleteDocument", () => {
       },
     });
 
-    const removed = await deleteDocument({ ownerId, documentId: created.id });
+    const removed = await removeDocument({ ownerId, documentId: created.id });
     expect(removed).toEqual({ releasedBytes: 4_242 });
 
     // The row survives, carrying its accounting. §7 wants a deletion status
@@ -472,7 +468,7 @@ describe("deleteDocument", () => {
 
     try {
       expect(
-        await deleteDocument({ ownerId: strangerId, documentId: created.id }),
+        await removeDocument({ ownerId: strangerId, documentId: created.id }),
       ).toBeNull();
       const row = await prisma.document.findUniqueOrThrow({
         where: { id: created.id },

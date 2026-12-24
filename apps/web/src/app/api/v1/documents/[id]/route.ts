@@ -10,8 +10,8 @@ import {
   validateDraft,
 } from "@readalong/shared/text";
 import { apiError, apiOk, authorized } from "@readalong/server/http";
+import { removeDocument } from "@readalong/server/storage";
 import {
-  deleteDocument,
   findDocumentSummary,
   listJobsForDocument,
   listVersionsForDocument,
@@ -146,7 +146,7 @@ export const PATCH = authorized<Context>(async (user, request, context) => {
 export const DELETE = authorized<Context>(async (user, _request, context) => {
   const { id } = await context.params;
 
-  const removed = await deleteDocument({ ownerId: user.id, documentId: id });
+  const removed = await removeDocument({ ownerId: user.id, documentId: id });
   if (removed === null) return apiError("NOT_FOUND", "No such document.");
 
   return apiOk(deletionResultSchema, {

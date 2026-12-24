@@ -1,6 +1,6 @@
 import { deletionResultSchema } from "@readalong/shared/contracts";
 import { apiError, apiOk, authorized } from "@readalong/server/http";
-import { deleteAudioVersion } from "@readalong/server/repositories";
+import { removeAudioVersion } from "@readalong/server/storage";
 
 /**
  * Delete one recording, in two phases.
@@ -26,7 +26,7 @@ export const DELETE = authorized<Context>(async (user, request, context) => {
   // a deletion nobody requested.
   const confirm = new URL(request.url).searchParams.get("confirm") === "true";
 
-  const outcome = await deleteAudioVersion({
+  const outcome = await removeAudioVersion({
     ownerId: user.id,
     versionId: id,
     confirm,

@@ -7,6 +7,11 @@
  */
 export { assetKey } from "./keys.ts";
 export {
+  removeAudioVersion,
+  removeDocument,
+  type RemovalOutcome,
+} from "../assets/removal.ts";
+export {
   filesystemAssetStore,
   type AssetStore,
   type StoredAsset,
