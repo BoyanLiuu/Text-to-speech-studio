@@ -12,6 +12,7 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "msw:init": "msw init public --no-save",
+    "verify:db": "vitest run --config vitest.database.config.mts",
     "dev:real": "NEXT_TELEMETRY_DISABLED=1 MOCK_IDENTITY=enabled next dev -H localhost -p 3044"
   },
   "dependencies": {

@@ -11,13 +11,23 @@ export { admitGeneration } from "./admission.ts";
 export { readUsageSummary, reportOwnerBudget } from "./budget.ts";
 export type { AdmissionInput, AdmissionOutcome } from "./admission.ts";
 export {
+  countDocuments,
   findDocumentSummary,
+  listDocumentSummaries,
+  listDocumentTitles,
+  listOwnerVersions,
   listVersionsForDocument,
   queryLibrary,
   readDocumentText,
   readReaderBundle,
 } from "./documents.ts";
-export { findJobSummary, listJobsForDocument, listJobs } from "./jobs.ts";
+export {
+  findJobSummary,
+  listActiveJobs,
+  listJobsForDocument,
+  listJobs,
+  listRecentJobs,
+} from "./jobs.ts";
 export { retryStage } from "./retry.ts";
 export {
   createDocument,

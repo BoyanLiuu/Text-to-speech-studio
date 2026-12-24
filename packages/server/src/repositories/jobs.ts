@@ -1,4 +1,9 @@
 import type { JobStage, JobSummary } from "@readalong/shared/contracts";
+import {
+  isTerminalJobStatus,
+  isTerminalStageState,
+  STAGE_STATES,
+} from "@readalong/shared/domain";
 import { aggregateStatus } from "@readalong/shared/generation";
 import { prisma } from "../database/index.ts";
 
@@ -39,6 +44,9 @@ export const toStages = (
       startedAt: stage.startedAt?.toISOString() ?? null,
       endedAt: stage.endedAt?.toISOString() ?? null,
     }));
+
+/** The three stage states nothing advances from. Derived, not typed out. */
+const TERMINAL_STAGE_STATES = STAGE_STATES.filter(isTerminalStageState);
 
 const SELECTION = {
   id: true,
@@ -114,6 +122,60 @@ export const listJobsForDocument = async (
     select: SELECTION,
   });
   return jobs.map(toSummary);
+};
+
+/**
+ * The jobs the dashboard counts as in flight.
+ *
+ * Narrowed in SQL and decided in `packages/shared`. The `where` is deliberately a
+ * **superset**: any job with a stage that has not settled into one of the three
+ * terminal stage states. `aggregateStatus` then says what the job's status
+ * actually is and `isTerminalJobStatus` drops what does not belong — the only
+ * over-selection is a job holding both an unsettled stage and a cancelled one,
+ * which aggregates to `CANCELLED`.
+ *
+ * Writing the aggregation rule as a SQL `CASE` instead would be a second
+ * definition of what a job's status means, in the file whose docblock argues
+ * against storing one. The superset is cheap and the rule stays in one place.
+ */
+export const listActiveJobs = async (
+  ownerId: string,
+): Promise<JobSummary[]> => {
+  const rows = await prisma.generationJob.findMany({
+    where: {
+      ownerId,
+      stages: {
+        some: { state: { notIn: TERMINAL_STAGE_STATES } },
+      },
+    },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    select: SELECTION,
+  });
+
+  return rows.map(toSummary).filter((job) => !isTerminalJobStatus(job.status));
+};
+
+/**
+ * The newest jobs by last change, for the usage page's ledger.
+ *
+ * Ordered by `updatedAt` rather than `createdAt`, which is what makes `limit`
+ * safe: every ledger entry is dated either a job's `createdAt` or its
+ * `updatedAt`, and `updatedAt` is never the earlier of the two — so a job
+ * outside the top `n` by `updatedAt` cannot own an entry newer than one the top
+ * `n` already supply, and each of those contributes at least its `reserved`
+ * entry. Asking for `n` jobs therefore yields the true newest `n` entries.
+ */
+export const listRecentJobs = async (
+  ownerId: string,
+  limit: number,
+): Promise<JobSummary[]> => {
+  const rows = await prisma.generationJob.findMany({
+    where: { ownerId },
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+    take: limit,
+    select: SELECTION,
+  });
+  return rows.map(toSummary);
 };
 
 /**

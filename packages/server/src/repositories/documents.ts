@@ -245,6 +245,98 @@ export const findDocumentSummary = async (
   return row === undefined ? null : toSummary(row);
 };
 
+/**
+ * This owner's documents, most recently edited first.
+ *
+ * The dashboard's two lists, which want documents without any of the library's
+ * filtering. Built from the same `summaryColumns` and `summaryJoins` as the
+ * library rather than a lighter query of its own: a second derivation is a
+ * second answer to "what does this document look like", and the dashboard
+ * showing a different `latestVersion` than the library for the same document is
+ * exactly the drift this slice exists to stop.
+ *
+ * That argument holds only where the caller renders a document the way the
+ * library does. The usage page does not — it needs an id and a title — so it
+ * reads `listDocumentTitles` instead rather than paying for joins it discards.
+ *
+ * `limit` is optional because the two callers differ: the recents strip wants
+ * the newest four, the favourites strip wants all of them.
+ */
+export const listDocumentSummaries = async (
+  ownerId: string,
+  options: { favorite?: boolean; limit?: number } = {},
+): Promise<DocumentSummary[]> => {
+  const favorite =
+    options.favorite === undefined
+      ? Prisma.empty
+      : Prisma.sql`AND d.favorite = ${options.favorite}`;
+
+  const limit =
+    options.limit === undefined
+      ? Prisma.empty
+      : Prisma.sql`LIMIT ${options.limit}`;
+
+  const rows = await prisma.$queryRaw<LibraryRow[]>`
+    WITH scoped AS (
+      SELECT d.*
+      FROM "text_to_speech_studio"."documents" d
+      WHERE d.owner_id = ${ownerId}::uuid AND d.deleted_at IS NULL
+    )
+    SELECT ${summaryColumns}
+    FROM scoped d
+    ${summaryJoins}
+    WHERE TRUE ${favorite}
+    ORDER BY d.updated_at DESC, d.id DESC
+    ${limit}
+  `;
+
+  return rows.map(toSummary);
+};
+
+/**
+ * Just the ids and titles, for the usage page's storage breakdown.
+ *
+ * `deriveStorageBreakdown` wants nothing else from a document — it builds an
+ * `id → title` map and reads the bytes off the version rows. Routing that
+ * through `listDocumentSummaries` worked and cost a lateral join per document to
+ * compute a `latestVersion`, a language set and a recording count that were then
+ * thrown away, on the page that already reads every version the owner has.
+ */
+export const listDocumentTitles = (
+  ownerId: string,
+): Promise<{ id: string; title: string }[]> =>
+  prisma.document.findMany({
+    where: { ownerId, deletedAt: null },
+    select: { id: true, title: true },
+  });
+
+/** How many documents this owner has. The dashboard's figure. */
+export const countDocuments = (ownerId: string): Promise<number> =>
+  prisma.document.count({ where: { ownerId, deletedAt: null } });
+
+/**
+ * Every recording this owner holds, for the usage page's storage breakdown.
+ *
+ * Scoped to live documents, which is the same `where` `readUsageSummary` sums
+ * over — deliberately, because the page shows both and a reader cannot be given
+ * a "Used" headline its own breakdown contradicts. Deleting a document releases
+ * its bytes (`deleteDocument` reports them released and the soft-delete takes
+ * them out of the quota sum), so including the tombstoned rows here would list
+ * bytes as occupied that the figure above them has already given back.
+ *
+ * The orphan fields `deriveStorageBreakdown` fills therefore come back empty
+ * from this backend, and that is accurate rather than unimplemented: a
+ * soft-deleted document's version rows are a record, not an asset nobody is
+ * tracking. Orphans become real at M09, when the objects in storage outlive the
+ * row and a reaper is the only thing that removes them — then this read widens
+ * and §4's "never pretend bytes do not exist" has something to describe.
+ *
+ * Versions marked `deleting` ARE included, like everywhere else: §4 releases the
+ * quota only once removal is confirmed.
+ */
+export const listOwnerVersions = (ownerId: string): Promise<AudioVersion[]> =>
+  listVersions({ document: { ownerId, deletedAt: null } });
+
 export const queryLibrary = async (
   ownerId: string,
   query: DocumentQuery,
@@ -342,7 +434,11 @@ export const queryLibrary = async (
     countQuery,
     pageQuery,
     libraryFacets(ownerId),
-    prisma.document.count({ where: { ownerId, deletedAt: null } }),
+    // The same figure the dashboard shows, from the same function: "how many
+    // documents does this owner have" had two copies, and a filtered library
+    // page reporting a different total than the dashboard beside it is the kind
+    // of disagreement nobody reads as a bug.
+    countDocuments(ownerId),
   ]);
 
   const total = Number(counted[0]?.total ?? 0);
@@ -470,19 +566,21 @@ const toAudioVersion = (row: {
 });
 
 /**
- * A document's recordings, newest first.
+ * Recordings as the API sees them, newest first, for whatever `where` selects.
  *
- * Includes versions being deleted: §4 keeps one "listed and unusable until
- * removal is confirmed", because the quota is released only after the delete is
- * verified and a row that vanished optimistically would claim freed space that
- * may still be occupied.
+ * One definition of the read, because the two callers differ only in their
+ * filter: `toAudioVersion` needs a specific `include` — the snapshot's hash and
+ * the document's current hash, which is what `compatibility` compares — and a
+ * second copy of it is a second place for that pairing to be got wrong.
+ *
+ * Private. Every exported caller supplies the owner filter itself, so no `where`
+ * reaches here without one.
  */
-export const listVersionsForDocument = async (
-  ownerId: string,
-  documentId: string,
+const listVersions = async (
+  where: Prisma.AudioVersionWhereInput,
 ): Promise<AudioVersion[]> => {
   const rows = await prisma.audioVersion.findMany({
-    where: { documentId, document: { ownerId, deletedAt: null } },
+    where,
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     include: {
       snapshot: { select: { hash: true } },
@@ -492,6 +590,20 @@ export const listVersionsForDocument = async (
 
   return rows.map(toAudioVersion);
 };
+
+/**
+ * A document's recordings, newest first.
+ *
+ * Includes versions being deleted: §4 keeps one "listed and unusable until
+ * removal is confirmed", because the quota is released only after the delete is
+ * verified and a row that vanished optimistically would claim freed space that
+ * may still be occupied.
+ */
+export const listVersionsForDocument = (
+  ownerId: string,
+  documentId: string,
+): Promise<AudioVersion[]> =>
+  listVersions({ documentId, document: { ownerId, deletedAt: null } });
 
 /**
  * Everything the reader needs for one recording.

@@ -1,4 +1,4 @@
-import type { AudioVersion, DocumentSummary } from "../contracts";
+import type { AudioVersion } from "../contracts";
 
 /**
  * Where the storage went, and what is safe to remove.
@@ -97,7 +97,18 @@ export type StorageBreakdown = {
 };
 
 export const deriveStorageBreakdown = (
-  documents: readonly DocumentSummary[],
+  /**
+   * Only what this needs: an id and a title.
+   *
+   * Narrower than `DocumentSummary` on purpose, which widens what a caller may
+   * pass. The sole use of these is the `id → title` map below, and asking for a
+   * full summary made the real `/usage/detail` read every document through the
+   * library's lateral joins — a per-document `latestVersion`, language set and
+   * recording count, all computed and discarded — on the one page that already
+   * reads every version row. A `DocumentSummary[]` still satisfies it, so the
+   * mock passes what it has.
+   */
+  documents: readonly { id: string; title: string }[],
   versions: readonly AudioVersion[],
 ): StorageBreakdown => {
   const byDocument = new Map<string, DocumentStorage>();
