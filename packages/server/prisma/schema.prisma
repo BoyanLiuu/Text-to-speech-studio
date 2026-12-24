@@ -436,6 +436,18 @@ model GenerationStage {
   startedAt DateTime? @map("started_at") @db.Timestamptz(3)
   endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
 
+  /// Last sign of life from the worker holding this stage.
+  ///
+  /// `startedAt` cannot answer "is this still running": a local synthesis is one
+  /// `say` invocation per word, so a long document legitimately occupies a stage
+  /// for hours and no fixed timeout tells slow apart from dead. The worker
+  /// touches this while it waits on the provider, and the sweep reclaims only
+  /// stages that have stopped reporting.
+  heartbeatAt DateTime? @map("heartbeat_at") @db.Timestamptz(3)
+
+  /// Finding abandoned claims without scanning the table: the sweep asks for
+  /// SUBMITTING stages whose heartbeat is old, which is this index exactly.
+  @@index([state, heartbeatAt])
   @@unique([jobId, type])
   @@map("generation_stages")
   @@schema("text_to_speech_studio")

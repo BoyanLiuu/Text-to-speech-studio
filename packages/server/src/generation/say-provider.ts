@@ -250,6 +250,10 @@ const withScratch = async <T>(
 export const sayProvider: SpeechProvider = {
   engine: "macos-say",
 
+  // Free and in-process: an interrupted attempt billed nobody and left no task
+  // running anywhere, so redoing it costs CPU and nothing else.
+  interruptedAttemptIsSafeToRedo: true,
+
   async unavailableReason() {
     if (process.platform !== "darwin") {
       return "The local speech provider needs macOS `say`, which this machine does not have. Nothing was claimed, reserved or charged.";

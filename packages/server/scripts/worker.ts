@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { sweepAbandonedStages } from "../src/repositories/claim.ts";
 import { defaultDependencies, runOneStage } from "../src/generation/worker.ts";
 
 /**
@@ -26,6 +27,23 @@ import { defaultDependencies, runOneStage } from "../src/generation/worker.ts";
  */
 
 const IDLE_PAUSE_MS = 1_000;
+
+/**
+ * How long a stage may go silent before the sweep takes it back.
+ *
+ * Generously more than the worker's 15-second heartbeat, because the cost of
+ * being wrong is asymmetric: reclaiming a live worker's stage throws away real
+ * synthesis, while waiting two minutes to recover a dead one costs two minutes.
+ *
+ * §5 proposes "~15 min" for the scheduled maintenance process. Two minutes is
+ * chosen instead because the heartbeat makes the question precise — this is not
+ * "has it probably finished by now", it is "has it stopped reporting" — and
+ * because the stage it recovers is otherwise stuck for good.
+ */
+const ABANDONED_AFTER_MS = 120_000;
+
+/** How often to look. Cheap: one indexed query against a bounded batch. */
+const SWEEP_EVERY_MS = 60_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -61,7 +79,24 @@ const main = async () => {
     stopping = true;
   });
 
+  // Once at startup, before claiming anything. The common case this exists for
+  // is the previous run of this very process being killed mid-synthesis, and
+  // waiting a minute to clear up after yourself is a minute of the product
+  // refusing to regenerate the document you just interrupted.
+  let sweptAt = 0;
+
   while (!stopping) {
+    if (Date.now() - sweptAt >= SWEEP_EVERY_MS) {
+      sweptAt = Date.now();
+      const reclaimed = await sweepAbandonedStages({
+        silentForMs: ABANDONED_AFTER_MS,
+        safeToRedo: defaultDependencies.provider.interruptedAttemptIsSafeToRedo,
+      });
+      if (reclaimed > 0) {
+        console.log(`[worker] reclaimed ${reclaimed} abandoned stage(s)`);
+      }
+    }
+
     const report = await runOneStage();
 
     if (report.kind === "idle") {

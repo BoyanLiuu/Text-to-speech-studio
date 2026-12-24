@@ -6,6 +6,8 @@ import {
   claimStage,
   completeStageWithAsset,
   failStage,
+  sweepAbandonedStages,
+  touchStage,
 } from "../src/repositories/claim.ts";
 import { createDocument } from "../src/repositories/writes.ts";
 import { runOneStage } from "../src/generation/worker.ts";
@@ -89,6 +91,7 @@ afterAll(async () => {
 const fakeProvider = (): SpeechProvider => ({
   engine: "test",
   unavailableReason: async () => null,
+  interruptedAttemptIsSafeToRedo: true,
   synthesizeAudio: async () => ({
     bytes: new TextEncoder().encode("audio-bytes"),
     extension: "m4a",
@@ -367,5 +370,134 @@ describe("runOneStage", () => {
 
     expect(report.kind).toBe("stale");
     expect(store.keys.size).toBe(0);
+  });
+});
+
+describe("sweepAbandonedStages", () => {
+  it("returns a silent stage to PENDING at a higher attempt", async () => {
+    // The state that was unrecoverable: a worker killed mid-synthesis left this
+    // stage SUBMITTING for good, holding a reservation and blocking
+    // DUPLICATE_IN_FLIGHT, with retry refusing anything but a confirmed failure.
+    const claimed = await claimStage();
+    if (claimed === null) throw new Error("nothing claimed");
+
+    await prisma.generationStage.update({
+      where: { id: claimed.stageId },
+      data: { heartbeatAt: new Date(Date.now() - 600_000) },
+    });
+
+    expect(
+      await sweepAbandonedStages({ silentForMs: 60_000, safeToRedo: true }),
+    ).toBe(1);
+
+    const row = await prisma.generationStage.findUniqueOrThrow({
+      where: { id: claimed.stageId },
+      select: { state: true, attempt: true, heartbeatAt: true },
+    });
+    expect(row.state).toBe("PENDING");
+    // Bumped, which is what rejects the old worker's result if it ever arrives —
+    // two workers writing one recording would otherwise collide on the asset's
+    // unique index, after both had done the work.
+    expect(row.attempt).toBe(claimed.attempt + 1);
+    expect(row.heartbeatAt).toBeNull();
+
+    // And it is claimable again, which is the whole point.
+    const again = await claimStage();
+    expect(again?.stageId).toBe(claimed.stageId);
+  });
+
+  it("leaves a stage whose worker is still reporting", async () => {
+    const claimed = await claimStage();
+    if (claimed === null) throw new Error("nothing claimed");
+
+    expect(
+      await touchStage({
+        stageId: claimed.stageId,
+        attempt: claimed.attempt,
+      }),
+    ).toBe(true);
+
+    expect(
+      await sweepAbandonedStages({ silentForMs: 60_000, safeToRedo: true }),
+    ).toBe(0);
+
+    const row = await prisma.generationStage.findUniqueOrThrow({
+      where: { id: claimed.stageId },
+      select: { state: true, attempt: true },
+    });
+    expect(row.state).toBe("SUBMITTING");
+    expect(row.attempt).toBe(claimed.attempt);
+  });
+
+  it("parks a paid provider's stage for reconciliation instead", async () => {
+    // §3: "crash after paid call before persisting outcome is inherently
+    // ambiguous; no exactly-once claim or blind repeat", and §5: "do not release
+    // reservations merely because local timeout elapsed". A killed worker may
+    // have left a billable task running, so the stage waits for evidence rather
+    // than being redone.
+    const claimed = await claimStage();
+    if (claimed === null) throw new Error("nothing claimed");
+
+    await prisma.generationStage.update({
+      where: { id: claimed.stageId },
+      data: { heartbeatAt: new Date(Date.now() - 600_000) },
+    });
+
+    expect(
+      await sweepAbandonedStages({ silentForMs: 60_000, safeToRedo: false }),
+    ).toBe(1);
+
+    const row = await prisma.generationStage.findUniqueOrThrow({
+      where: { id: claimed.stageId },
+      select: { state: true, attempt: true, diagnosticCode: true },
+    });
+    expect(row.state).toBe("NEEDS_RECONCILIATION");
+    // The attempt is NOT bumped: nothing is being redone, so there is no new
+    // attempt to number.
+    expect(row.attempt).toBe(claimed.attempt);
+    expect(row.diagnosticCode).toBe("CLAIM_ABANDONED");
+  });
+
+  it("refuses a heartbeat from a worker whose attempt was taken over", async () => {
+    // The worker's cue that it has lost the stage. Without the attempt in the
+    // `where`, a slow worker would keep the reclaimed stage looking busy and
+    // the recovery would itself be swept away.
+    const claimed = await claimStage();
+    if (claimed === null) throw new Error("nothing claimed");
+
+    await prisma.generationStage.update({
+      where: { id: claimed.stageId },
+      data: { heartbeatAt: new Date(Date.now() - 600_000) },
+    });
+    await sweepAbandonedStages({ silentForMs: 60_000, safeToRedo: true });
+
+    expect(
+      await touchStage({
+        stageId: claimed.stageId,
+        attempt: claimed.attempt,
+      }),
+    ).toBe(false);
+  });
+
+  it("takes only a bounded batch", async () => {
+    // §5 asks for bounded batches: a sweep that can take the whole table is a
+    // second outage during the first one.
+    await claimStage();
+    await claimStage();
+    await prisma.generationStage.updateMany({
+      where: { state: "SUBMITTING" },
+      data: { heartbeatAt: new Date(Date.now() - 600_000) },
+    });
+
+    expect(
+      await sweepAbandonedStages({
+        silentForMs: 60_000,
+        safeToRedo: true,
+        limit: 1,
+      }),
+    ).toBe(1);
+    expect(
+      await prisma.generationStage.count({ where: { state: "SUBMITTING" } }),
+    ).toBe(1);
   });
 });

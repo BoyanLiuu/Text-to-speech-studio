@@ -5,6 +5,7 @@ import {
   claimStage,
   completeStageWithAsset,
   failStage,
+  touchStage,
   type ClaimedStage,
 } from "../repositories/claim.ts";
 import { sayProvider } from "./say-provider.ts";
@@ -49,6 +50,54 @@ export type WorkerDependencies = {
 export const defaultDependencies: WorkerDependencies = {
   provider: sayProvider,
   store: filesystemAssetStore,
+};
+
+/**
+ * How often a working stage reports in.
+ *
+ * Well under the silence the sweep waits for, so an ordinary pause — one slow
+ * `say` invocation, a loaded machine — never looks like death. The sweep's
+ * threshold is the worker script's to choose; this only has to be small
+ * relative to it.
+ */
+const HEARTBEAT_MS = 15_000;
+
+/**
+ * Report in until the work finishes, then stop.
+ *
+ * A timer rather than a hook inside the provider: the provider is a port with
+ * no database and no business having one, and the thing worth knowing is "the
+ * worker holding this stage is still running", which the worker is the only
+ * party able to say.
+ *
+ * `unref` so a pending beat cannot keep the process alive after the loop stops.
+ */
+const beatWhile = async <T>(
+  stage: ClaimedStage,
+  work: Promise<T>,
+): Promise<T> => {
+  const timer = setInterval(() => {
+    // Caught, not `void`ed. An unawaited rejection — a pooler hiccup, a dropped
+    // connection — is an unhandled rejection, and Node ends the process on one:
+    // a transient blip during synthesis would kill the worker mid-stage and
+    // strand exactly the claim this heartbeat exists to protect.
+    //
+    // Swallowed rather than escalated, because a missed beat is not a failure.
+    // The sweep waits far longer than one interval, so the next beat recovers;
+    // only a worker that has genuinely stopped goes quiet for the whole window.
+    touchStage({ stageId: stage.stageId, attempt: stage.attempt }).catch(
+      (error: unknown) => {
+        console.error("[worker] heartbeat failed", error);
+      },
+    );
+  }, HEARTBEAT_MS);
+  timer.unref?.();
+
+  try {
+    return await work;
+  } finally {
+    clearInterval(timer);
+  }
 };
 
 /**
@@ -112,7 +161,7 @@ export const runOneStage = async (
 
   let produced: Awaited<ReturnType<typeof produce>>;
   try {
-    produced = await produce(stage, dependencies);
+    produced = await beatWhile(stage, produce(stage, dependencies));
   } catch (error) {
     // The message goes to this process's stderr and nowhere persistent.
     console.error(`[worker] ${stage.type} stage failed`, error);

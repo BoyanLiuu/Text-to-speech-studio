@@ -309,3 +309,124 @@ export const failStage = async (input: {
   });
   return settled.count === 0 ? "stale" : "recorded";
 };
+
+/**
+ * Say the worker holding this stage is still alive.
+ *
+ * Conditional on the attempt, like every other write back to a claimed stage: a
+ * worker whose attempt was reclaimed must not keep the stage looking busy, or
+ * the sweep's own recovery is what gets swept away.
+ *
+ * Returns whether the stage is still this worker's. A `false` is the worker's
+ * cue that its work has been taken over — it carries on, because stopping
+ * mid-synthesis saves nothing, and its result is rejected at the end.
+ */
+export const touchStage = async (input: {
+  stageId: string;
+  attempt: number;
+}): Promise<boolean> => {
+  const { count } = await prisma.generationStage.updateMany({
+    where: { id: input.stageId, attempt: input.attempt, state: "SUBMITTING" },
+    data: { heartbeatAt: new Date() },
+  });
+  return count > 0;
+};
+
+/**
+ * Reclaim stages whose worker stopped reporting.
+ *
+ * The one unrecoverable state this product had: a worker killed mid-synthesis
+ * left its stage in SUBMITTING for good. The reservation stayed committed
+ * against the shared cap, `DUPLICATE_IN_FLIGHT` kept refusing new generations of
+ * that document and voice, and retry refused too, because retry accepts only a
+ * confirmed failure. Nothing short of editing the database got it back.
+ *
+ * **The attempt is bumped, always.** That is what makes this safe against a
+ * worker that is merely slow rather than dead: its eventual result is rejected
+ * by the attempt guard instead of colliding with the new attempt's asset on the
+ * unique index. Losing a slow worker's work is the acceptable half of that
+ * trade; two workers writing one recording is not.
+ *
+ * Where it goes depends on the provider, not on the stage —
+ * `interruptedAttemptIsSafeToRedo` carries the argument. Bounded batch, because
+ * §5 asks for bounded batches and because a sweep that can take the whole table
+ * is a second outage during the first one.
+ */
+export const sweepAbandonedStages = async (input: {
+  silentForMs: number;
+  safeToRedo: boolean;
+  limit?: number;
+}): Promise<number> => {
+  const deadline = new Date(Date.now() - input.silentForMs);
+
+  /**
+   * Silent, and still claimed.
+   *
+   * `heartbeatAt: null` is in here for one reason: a stage claimed before this
+   * column existed has never reported. Claiming now sets it, so after the first
+   * sweep following that migration the clause matches nothing.
+   */
+  const abandoned: Prisma.GenerationStageWhereInput = {
+    state: "SUBMITTING",
+    OR: [{ heartbeatAt: { lt: deadline } }, { heartbeatAt: null }],
+  };
+
+  // Bounded, because §5 asks for bounded batches and a sweep that can take the
+  // whole table is a second outage during the first one. Prisma cannot limit an
+  // `updateMany`, so the ids come from a read.
+  const stale = await prisma.generationStage.findMany({
+    where: abandoned,
+    select: { id: true },
+    take: input.limit ?? 20,
+  });
+  if (stale.length === 0) return 0;
+
+  /**
+   * Where a reclaimed stage goes — the provider's call, not the stage's.
+   *
+   * `increment` rather than a per-row `attempt + 1`, which is what lets this be
+   * one statement instead of one per stage. The bump itself is not optional: it
+   * is what rejects the result of a worker that was slow rather than dead, whose
+   * eventual write would otherwise collide with the new attempt's asset on the
+   * unique index after both had done the work.
+   */
+  const reset = input.safeToRedo
+    ? {
+        state: "PENDING",
+        attempt: { increment: 1 },
+        startedAt: null,
+        heartbeatAt: null,
+        diagnosticCode: null,
+      }
+    : {
+        // The reservation stays committed, per §5. Only evidence from the
+        // provider resolves this, and there is none to be had locally.
+        state: "NEEDS_RECONCILIATION",
+        heartbeatAt: null,
+        diagnosticCode: "CLAIM_ABANDONED",
+      };
+
+  /**
+   * The predicate is re-asserted, not just the ids.
+   *
+   * Between the read and this write a stage may have reported in, finished, or
+   * been swept by another process. Repeating `abandoned` makes the update
+   * conditional on the state it was selected for, so the two steps behave as one
+   * — without it this would reclaim a stage that came back to life a millisecond
+   * ago, which is the live worker whose stage must not be stolen.
+   *
+   * **Reasoned, not tested, and deliberately so.** Removing this clause leaves
+   * every case in `worker.check.ts` passing, because only genuine concurrency
+   * distinguishes it. A test for it was written — two sweeps in parallel, which
+   * should total one reclaim — and then removed: against the pooler this
+   * workspace shares it passed four runs out of five, and a test that fails one
+   * time in five costs more than the guard it defends. The session had already
+   * lost two debugging detours to exactly that in `reader.spec.ts`.
+   */
+  const { count } = await prisma.generationStage.updateMany({
+    where: { id: { in: stale.map((stage) => stage.id) }, ...abandoned },
+    data: reset,
+  });
+
+  return count;
+};

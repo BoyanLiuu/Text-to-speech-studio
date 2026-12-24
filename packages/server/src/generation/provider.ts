@@ -48,6 +48,24 @@ export type SpeechProvider = {
    */
   unavailableReason(): Promise<string | null>;
 
+  /**
+   * Whether an attempt interrupted mid-flight can simply be run again.
+   *
+   * The sweep's only question, and it is a property of the provider rather than
+   * of the stage. FEATURE_ARCHITECTURE.md §3 is firm for a paid provider:
+   * "crash after paid call before persisting outcome is inherently ambiguous; no
+   * exactly-once claim or blind repeat", and §5 adds "do not release reservations
+   * merely because local timeout elapsed". A killed worker may have left a Polly
+   * task running and billable, and nothing local can tell.
+   *
+   * None of that is true of a free, in-process provider. There is no external
+   * party that might have done work, so the evidence is not insufficient — it is
+   * complete, and the honest recovery is to redo the attempt at the cost of some
+   * CPU. Polly's adapter answers `false` at M10 and its stale claims become
+   * NEEDS_RECONCILIATION instead.
+   */
+  readonly interruptedAttemptIsSafeToRedo: boolean;
+
   synthesizeAudio(request: SynthesisRequest): Promise<SynthesizedAudio>;
 
   /**
