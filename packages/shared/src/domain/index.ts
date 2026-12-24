@@ -107,8 +107,33 @@ export type VersionCapability = (typeof VERSION_CAPABILITIES)[number];
 export const SNAPSHOT_COMPATIBILITIES = ["CURRENT", "OUTDATED"] as const;
 export type SnapshotCompatibility = (typeof SNAPSHOT_COMPATIBILITIES)[number];
 
-export const ASSET_TYPES = ["AUDIO_MP3", "MARKS_JSONL"] as const;
+/**
+ * The two files a recording is made of, one per stage.
+ *
+ * Named for the stage that produces them, not for a container format. The names
+ * were `AUDIO_MP3`/`MARKS_JSONL` and that is a claim the product cannot keep:
+ * the local fixture provider emits AAC in `.m4a` because macOS `afconvert` does
+ * not encode MP3, and only M10's Polly makes the name true. A type that lies
+ * about its own contents is worse than one that says less.
+ *
+ * The real format lives in the asset's `storageKey` extension, which is already
+ * how the app answers this question — `audioExtensionFor` parses the path and
+ * allowlists the result, precisely because "a file named for a format it is not
+ * stops opening".
+ */
+export const ASSET_TYPES = ["AUDIO", "MARKS"] as const;
 export type AssetType = (typeof ASSET_TYPES)[number];
+
+/**
+ * Where an asset is in its life.
+ *
+ * A row exists only once its bytes are written and verified, so there is no
+ * "pending" — the asset either is or is not. `DELETING` is the mark half of the
+ * two-phase removal §4 requires, and the row goes when removal is confirmed
+ * rather than becoming a tombstone nobody reads.
+ */
+export const ASSET_STATES = ["READY", "DELETING"] as const;
+export type AssetState = (typeof ASSET_STATES)[number];
 
 export const EXPORT_FORMATS = [
   "MP3",

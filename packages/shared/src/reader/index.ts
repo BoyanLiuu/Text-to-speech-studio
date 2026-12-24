@@ -17,4 +17,5 @@ export {
   type SpeechMark,
 } from "./marks";
 export { findParagraphAt, splitParagraphs, type Paragraph } from "./paragraphs";
+export { splitSentences, splitWords, type Segment } from "./segment";
 export { followDelta, type FollowViewport } from "./follow";

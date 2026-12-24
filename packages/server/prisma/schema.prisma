@@ -257,8 +257,9 @@ model AudioVersion {
   durationMs Int? @map("duration_ms")
 
   /// Summed from the recordings rather than held in a table of its own, per the
-  /// storage decision of 2026-12-16. `Asset` arrives with real files at M09, and
-  /// this becomes derived then.
+  /// storage decision of 2026-12-16. `Asset` arrived at M06 with real files on
+  /// the filesystem; this stays the figure the quota is summed from, and the
+  /// assets' own sizes are what it is written from.
   sizeBytes Int @map("size_bytes")
 
   /// Set while assets are being removed. The version stays listed and unusable
@@ -274,9 +275,62 @@ model AudioVersion {
   /// every document edit had to rewrite every one of its versions, and any
   /// missed write would leave a recording claiming to match text it does not.
   ///
+  /// The files this recording is made of. One per stage that validated, so a
+  /// MARKS_ONLY version has one and a FULL one has two.
+  assets Asset[]
+
   /// Listing a document's recordings, newest first.
   @@index([documentId, createdAt(sort: Desc), id(sort: Desc)])
   @@map("audio_versions")
+  @@schema("text_to_speech_studio")
+}
+
+/// One file belonging to a recording.
+///
+/// §7 asks for "version/type, bucket/key, size bigint, checksum if available,
+/// validation/deletion state; unique bucket/key". The bucket is missing on
+/// purpose: at M06 the bytes are on the filesystem under a configured root, and
+/// `storageKey` is the path relative to it. At M09 the same key becomes an S3
+/// key and the bucket joins it from configuration, so a row does not move.
+///
+/// A row exists only once its bytes are written and verified. There is no
+/// "pending" state because a half-written asset is not an asset — the stage that
+/// was producing it is what records that attempt, and an unverified file is
+/// deleted rather than recorded.
+model Asset {
+  id String @id @default(uuid()) @db.Uuid
+
+  audioVersionId String       @map("audio_version_id") @db.Uuid
+  audioVersion   AudioVersion @relation(fields: [audioVersionId], references: [id], onDelete: Cascade)
+
+  /// One of `ASSET_TYPES` — AUDIO or MARKS, named for the stage that produced
+  /// it — with the CHECK written off that enum rather than from memory, after
+  /// `audio_versions.capability` shipped a constraint narrower than its own enum
+  /// and rejected valid rows. The container format lives in `storageKey`'s
+  /// extension, because the local fixture is AAC and only M10 makes "MP3" true.
+  type String
+
+  /// Unique, and the uniqueness is the point: two rows claiming one object means
+  /// deleting one recording removes another recording's file.
+  storageKey String @unique @map("storage_key")
+
+  sizeBytes Int @map("size_bytes")
+
+  /// SHA-256 of the bytes as written, so a later read can prove it got the same
+  /// file back. Nullable because a provider need not supply one and M06's
+  /// filesystem store computes its own.
+  checksum String?
+
+  /// One of `ASSET_STATES`. `DELETING` is the mark half of §4's two-phase
+  /// removal; the row goes when removal is confirmed.
+  state String
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// One asset of each type per recording. A second AUDIO row for one version is
+  /// a retry that wrote twice, which is the duplicate settlement §3 forbids.
+  @@unique([audioVersionId, type])
+  @@map("assets")
   @@schema("text_to_speech_studio")
 }
 
