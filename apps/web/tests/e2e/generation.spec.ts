@@ -75,7 +75,10 @@ const openUntouched = async (page: Page) => {
  */
 const generate = async (page: Page) => {
   await page.getByRole("button", { name: /^Generate (for|with) / }).click();
-  await expect(page.getByText("Started")).toBeVisible();
+  // The confirmation is a toast now, not an inline alert: the panel beside it
+  // already shows the running stages, so what was missing was acknowledgement
+  // that the click landed rather than a second description of the new state.
+  await expect(page.getByText("Generating")).toBeVisible();
 };
 
 /**
@@ -113,12 +116,20 @@ const simulate = async (page: Page, scenario: string) => {
   // is answering again: a `fetch` issued in that window reaches the Next.js
   // server instead and comes back as the HTML of a 404 page, which fails as
   // "Unexpected token '<'" rather than as anything to do with generation.
-  await expect(page.getByText("Generate a recording")).toBeVisible();
+  //
+  // Either heading: this is a readiness probe, and the panel it probes renames
+  // itself to "Being made now" while a generation is in flight — which, for a
+  // helper whose whole job is to start one, is the usual case.
+  await expect(
+    page.getByText(/Generate a recording|Being made now/),
+  ).toBeVisible();
 };
 
 test("a generation can be started and is watchable", async ({ page }) => {
   await openUntouched(page);
   await generate(page);
+  // The action on the toast. Reachable because the Toaster is mounted at the
+  // root — inside the page it would unmount with the navigation it triggers.
   await page.getByRole("button", { name: "Watch it" }).click();
 
   await expect(
@@ -288,7 +299,11 @@ test("polling stops once nothing is running", async ({ page }) => {
     page.getByRole("heading", { name: "Jobs", level: 1 }),
   ).toBeVisible();
   await clearJobs(page);
-  await expect(page.getByText("Nothing is running.")).toBeVisible();
+  // The all-empty state, not the per-section one: with no jobs at all the page
+  // shows a single empty state rather than four separate "nothing" lines. This
+  // assertion is only here to prove the page re-rendered after the clear, which
+  // is what makes the poll count below meaningful.
+  await expect(page.getByText("No generations yet")).toBeVisible();
 
   const afterLoad = polls.length;
   await page.waitForTimeout(POLL_WINDOW_MS);
@@ -569,6 +584,13 @@ test("the same voice cannot be asked for twice while it is running", async ({
   await openUntouched(page);
   await simulate(page, "long-running");
 
+  // The voice form collapses while a generation is in flight — the panel shows
+  // the running stages instead, because a cost breakdown answers a question
+  // already answered. The guarantee below is about the control inside it, so the
+  // disclosure is opened to reach it. That it has to be opened at all is the
+  // stronger version of the same guarantee.
+  await page.getByText(/Make another recording in a different voice/).click();
+
   const button = page.getByRole("button", {
     name: /Already being made with Joanna/,
   });
@@ -586,6 +608,8 @@ test("a second voice can still be generated while the first runs", async ({
   // is.
   await openUntouched(page);
   await simulate(page, "long-running");
+  // See above: the form is behind a disclosure while something is being made.
+  await page.getByText(/Make another recording in a different voice/).click();
   await expect(
     page.getByRole("button", { name: /Already being made with Joanna/ }),
   ).toBeDisabled();
@@ -598,7 +622,7 @@ test("a second voice can still be generated while the first runs", async ({
   });
   await expect(generateMatthew).toBeEnabled();
   await generateMatthew.click();
-  await expect(page.getByText("Started")).toBeVisible();
+  await expect(page.getByText("Generating")).toBeVisible();
 });
 
 test("the server refuses a duplicate even if asked directly", async ({

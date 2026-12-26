@@ -63,10 +63,12 @@ test("the fixture opens with its own text and its timings", async ({
   await expect(page.getByText(/The audio is the clock/)).toBeVisible();
   // Labelled, always. §1 requires simulated or locally produced output to say
   // so; a reader judging synchronization should know what spoke the words.
+  //
+  // The badge is now the whole of that label. The paragraph that used to sit
+  // beside it explained the prototype's one hand-made fixture, and since M06
+  // every recording is locally produced — so it was a standing essay above
+  // somebody's own document, not a caveat about this one.
   await expect(page.getByText("LOCAL FIXTURE")).toBeVisible();
-  await expect(
-    page.getByText(/Spoken by a local voice, not the provider/),
-  ).toBeVisible();
 });
 
 test("playing moves the word highlight onto the words being spoken", async ({

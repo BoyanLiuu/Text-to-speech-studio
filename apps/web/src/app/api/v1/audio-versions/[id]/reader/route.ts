@@ -1,6 +1,7 @@
 import { readerBundleSchema } from "@readalong/shared/contracts";
 import { apiError, apiOk, authorized } from "@readalong/server/http";
 import { readReaderBundle } from "@readalong/server/repositories";
+import { signAssetUrl } from "@readalong/server/storage";
 
 /**
  * Everything the reader needs for one recording.
@@ -10,10 +11,17 @@ import { readReaderBundle } from "@readalong/server/repositories";
  * it synthesizes, so `snapshotIsExact` is true here rather than false for
  * everything but the bundled fixture.
  *
- * What it cannot serve is assets. There is no storage before M09, so the URLs
- * are null and `unavailable` says why — a state the reader already handles, by
- * rendering the transport inert instead of pretending to play. Attaching *some*
- * audio to *some* text is the one thing it must never do (§1).
+ * **This route is where asset URLs are signed**, and it is the only place that
+ * may be: it is behind `authorized`, and `readReaderBundle` filters by owner, so
+ * by the time a URL is issued the ownership question has been answered. The
+ * asset route then verifies only the signature, because `<audio src="…">` cannot
+ * send a header and a session check there made every recording unplayable while
+ * every test passed.
+ *
+ * The repository returns filenames and this composes the URLs, rather than the
+ * other way round: signing needs `ASSET_URL_SECRET`, and a repository importing
+ * the signer would make every route in the app require a secret only this one
+ * needs.
  */
 type Context = { params: Promise<{ id: string }> };
 
@@ -24,5 +32,15 @@ export const GET = authorized<Context>(async (user, _request, context) => {
   // NOT_FOUND for another owner's recording as well as a missing one.
   if (bundle === null) return apiError("NOT_FOUND", "No such recording.");
 
-  return apiOk(readerBundleSchema, bundle);
+  // The filenames become signed URLs here, good for fifteen minutes (§10).
+  const sign = (filename: string | null) =>
+    filename === null ? null : signAssetUrl({ audioVersionId: id, filename });
+
+  const { audioFilename, marksFilename, ...rest } = bundle;
+
+  return apiOk(readerBundleSchema, {
+    ...rest,
+    audioUrl: sign(audioFilename),
+    marksUrl: sign(marksFilename),
+  });
 });

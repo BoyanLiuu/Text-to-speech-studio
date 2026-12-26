@@ -7,9 +7,10 @@ import type { AssetStore } from "./store.ts";
 /**
  * The filesystem store, including the two things that are not obvious.
  *
- * `ASSET_ROOT` is set before the module is imported, and the import is therefore
- * dynamic: `storage/env.ts` validates at import time and throws on a missing
- * root, which is the behaviour wanted in production and awkward in a test. A
+ * The environment is set before the module is imported, and the import is
+ * therefore dynamic: `storage/env.ts` validates at import time and throws on a
+ * missing root or secret, which is the behaviour wanted in production and
+ * awkward in a test. A
  * temporary directory per run keeps this from depending on `.env`, so it runs in
  * `pnpm check` on any machine rather than needing the database config.
  */
@@ -20,6 +21,9 @@ let store: AssetStore;
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "readalong-store-"));
   process.env.ASSET_ROOT = root;
+  // Validated at import alongside the root, so it has to be set even though
+  // nothing in this file signs anything.
+  process.env.ASSET_URL_SECRET ??= "a".repeat(32);
   ({ filesystemAssetStore: store } = await import("./store.ts"));
 });
 

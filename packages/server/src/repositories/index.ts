@@ -8,7 +8,7 @@
  * reading a file.
  */
 export { admitGeneration } from "./admission.ts";
-export { findServableAsset, type ServableAsset } from "./assets.ts";
+export { findAssetByVersion, type ServableAsset } from "./assets.ts";
 export {
   claimStage,
   completeStageWithAsset,
@@ -28,6 +28,7 @@ export {
   queryLibrary,
   readDocumentText,
   readReaderBundle,
+  type UnsignedReaderBundle,
 } from "./documents.ts";
 export {
   findJobSummary,

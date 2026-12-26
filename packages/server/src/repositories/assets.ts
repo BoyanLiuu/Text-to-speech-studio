@@ -18,21 +18,26 @@ export type ServableAsset = {
 };
 
 /**
- * One READY asset of a recording this owner holds, or `null`.
+ * One READY asset of a recording, or `null`.
+ *
+ * **No owner filter, and that is not an omission.** The caller is the asset
+ * route, which authorizes by verifying a signature rather than a session —
+ * because `<audio src="…">` cannot send a header. Ownership was established when
+ * the URL was issued, by the reader route, which is behind `authorized` and does
+ * filter by owner. Adding a filter here would need an owner the route cannot
+ * know, which is the circularity signed URLs exist to break.
  *
  * `state: "READY"` is part of the filter rather than checked afterwards: §4 keeps
  * a version listed and unusable while its removal is in flight, and serving the
  * bytes of a file that is on its way out is exactly the "usable" half that rule
- * denies. A deleted document's recordings are likewise out of reach, because the
- * document filter carries `deletedAt: null`.
+ * denies. A deleted document's recordings are likewise out of reach.
  *
  * `filename` is matched too. The URL carries the stored name — it is where the
  * container format is recorded — so a request for `audio.mp3` against a key
  * holding `audio.m4a` is answered NOT_FOUND rather than served under a name that
  * will not open.
  */
-export const findServableAsset = async (input: {
-  ownerId: string;
+export const findAssetByVersion = async (input: {
   audioVersionId: string;
   type: AssetType;
   filename: string;
@@ -42,10 +47,7 @@ export const findServableAsset = async (input: {
       audioVersionId: input.audioVersionId,
       type: input.type,
       state: "READY",
-      audioVersion: {
-        deleting: false,
-        document: { ownerId: input.ownerId, deletedAt: null },
-      },
+      audioVersion: { deleting: false, document: { deletedAt: null } },
     },
     select: { storageKey: true, sizeBytes: true },
   });

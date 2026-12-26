@@ -28,6 +28,23 @@ const environmentSchema = z.object({
    * did not choose, and at M09 this variable becomes a bucket name where a
    * guessed default is worse still.
    */
+  /**
+   * The key signed asset URLs are issued and verified with.
+   *
+   * Required, with no default: a default secret is a published secret, and this
+   * one is what stands between a guessed asset id and somebody's recording. At
+   * M09 it becomes AWS credentials and the signing moves to S3.
+   *
+   * Rotating it invalidates every URL already issued, which is at most fifteen
+   * minutes of readers needing a refresh.
+   */
+  ASSET_URL_SECRET: z
+    .string()
+    .min(
+      32,
+      "ASSET_URL_SECRET must be at least 32 characters — it signs URLs that are bearer credentials until they expire.",
+    ),
+
   ASSET_ROOT: z.string().min(1).refine(isAbsolute, {
     message:
       "ASSET_ROOT must be an absolute path — the worker and the web server run from different working directories, so a relative root makes the worker write files the reader cannot find.",

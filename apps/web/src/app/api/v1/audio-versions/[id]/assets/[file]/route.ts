@@ -1,7 +1,10 @@
 import type { AssetType } from "@readalong/shared/domain";
-import { apiError, authorized, parseRange } from "@readalong/server/http";
-import { findServableAsset } from "@readalong/server/repositories";
-import { filesystemAssetStore } from "@readalong/server/storage";
+import { apiError, parseRange } from "@readalong/server/http";
+import { findAssetByVersion } from "@readalong/server/repositories";
+import {
+  filesystemAssetStore,
+  verifyAssetUrl,
+} from "@readalong/server/storage";
 
 /**
  * The bytes of one asset, to the owner that holds it.
@@ -16,12 +19,22 @@ import { filesystemAssetStore } from "@readalong/server/storage";
  * else does. Keeping the local path working this way is what lets the reader be
  * exercised a milestone before the storage it will really use.
  *
- * ### Ownership, again
+ * ### The URL is the credential, and there is no session check
  *
- * The caller already passed `authorized`, and that is not enough: a URL is the
- * most forwardable thing in the product, and the version id inside one is not a
- * capability. `findServableAsset` re-asks whose recording this is, which is the
- * owner filter doing the work rather than the route trusting its own path.
+ * This route used to be wrapped in `authorized` and to re-ask whose recording it
+ * was. Both were right in principle and wrong in fact: **`<audio src="…">` cannot
+ * send a custom header**, so the only consumer that matters got 401 and the
+ * browser reported "this browser cannot play this audio format". Every test
+ * passed, because tests call this handler as a function and build the header by
+ * hand.
+ *
+ * So it does what §4 specified all along — verifies a signature issued by the
+ * reader route, which *is* behind `authorized` and *does* check ownership. The
+ * URL is a bearer credential for at most fifteen minutes, which §10 states as the
+ * accepted property of the design rather than an oversight.
+ *
+ * At M09 this route stops existing: the reader gets a presigned S3 URL and the
+ * browser fetches the bytes without passing through here at all.
  *
  * ### Range
  *
@@ -32,6 +45,9 @@ import { filesystemAssetStore } from "@readalong/server/storage";
  */
 
 type Context = { params: Promise<{ id: string; file: string }> };
+
+/** Media elements cannot carry headers, so the grant travels in the query. */
+const UNSIGNED = "This asset needs a signed URL. Open it from the reader.";
 
 /**
  * What to serve a file as, from the name it is stored under.
@@ -54,7 +70,7 @@ const TYPES: Readonly<Record<string, AssetType>> = {
   marks: "MARKS",
 };
 
-export const GET = authorized<Context>(async (user, request, context) => {
+export const GET = async (request: Request, context: Context) => {
   const { id, file } = await context.params;
 
   // Split once from the right: a stored name is `audio.m4a`, and splitting on
@@ -69,14 +85,26 @@ export const GET = authorized<Context>(async (user, request, context) => {
     return apiError("NOT_FOUND", "No such asset.");
   }
 
-  const asset = await findServableAsset({
-    ownerId: user.id,
+  const url = new URL(request.url);
+  const verdict = verifyAssetUrl({
+    audioVersionId: id,
+    filename: file,
+    expires: url.searchParams.get("expires"),
+    signature: url.searchParams.get("signature"),
+  });
+  if (!verdict.ok) {
+    // Expired is its own answer: the reader can ask the bundle for a fresh URL
+    // and resume, where a forgery has nothing to retry.
+    return verdict.reason === "EXPIRED"
+      ? apiError("UNAUTHENTICATED", "This asset link has expired.")
+      : apiError("UNAUTHENTICATED", UNSIGNED);
+  }
+
+  const asset = await findAssetByVersion({
     audioVersionId: id,
     type,
     filename: file,
   });
-  // NOT_FOUND for somebody else's recording as well as a missing one: "that
-  // exists but is not yours" confirms an id.
   if (asset === null) return apiError("NOT_FOUND", "No such asset.");
 
   /**
@@ -134,4 +162,4 @@ export const GET = authorized<Context>(async (user, request, context) => {
       },
     },
   );
-});
+};

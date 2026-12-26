@@ -1,5 +1,5 @@
 import { prisma } from "@readalong/server/database";
-import { filesystemAssetStore } from "@readalong/server/storage";
+import { filesystemAssetStore, signAssetUrl } from "@readalong/server/storage";
 import { MOCK_IDENTITY_HEADER } from "@readalong/shared/domain";
 import { admitDraft } from "@readalong/shared/text";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,17 +8,29 @@ import { GET as assetRoute } from "./audio-versions/[id]/assets/[file]/route";
 import { GET as readerRoute } from "./audio-versions/[id]/reader/route";
 
 /**
- * Serving asset bytes: who may, and what a seek gets back.
+ * Serving asset bytes: what authorizes a request, and what a seek gets back.
  *
  * The range cases are here rather than beside `parseRange` because the parser is
  * only half of it — the other half is whether the bytes that come back are the
  * ones the header asked for, and that needs a real file, a real row and the real
  * handler. A parser that is right while the stream is off by one produces audio
  * that plays and drifts.
+ *
+ * ### The authorization model changed, and these cases with it
+ *
+ * This route was behind `authorized` and re-checked ownership per request. Both
+ * were right in principle and useless in fact: **`<audio src="…">` cannot send a
+ * custom header**, so a real browser got 401 and reported "this browser cannot
+ * play this audio format" — while every case in this file passed, because they
+ * called the handler as a function and built the header by hand.
+ *
+ * It now verifies a signature instead, issued by the reader route, which is
+ * behind `authorized` and does filter by owner. So the cases here are about the
+ * signature: a request without one, with a forged one, and with an expired one.
+ * Ownership has its own case through the bundle.
  */
 
 const OWNER = "user_mock_assets_check";
-const STRANGER = `${OWNER}_stranger`;
 
 /** 600 bytes of distinguishable content, so a wrong slice cannot look right. */
 const BODY = Buffer.from(
@@ -33,31 +45,40 @@ const params = (id: string, file: string) => ({
   params: Promise.resolve({ id, file }),
 });
 
+/**
+ * A signed request, as the reader would make it.
+ *
+ * `identity` is gone from here on purpose: the route does not look at one, and a
+ * test that kept sending it would be asserting against a mechanism that no
+ * longer exists.
+ */
 const get = (
   id: string,
   file: string,
-  options: { identity?: string; range?: string } = {},
-) =>
-  assetRoute(
-    new Request(`http://localhost/api/v1/audio-versions/${id}/assets/${file}`, {
-      headers: {
-        ...(options.identity === undefined
-          ? {}
-          : { [MOCK_IDENTITY_HEADER]: options.identity }),
-        ...(options.range === undefined ? {} : { range: options.range }),
-      },
+  options: { range?: string; query?: string } = {},
+) => {
+  const url =
+    options.query === undefined
+      ? signAssetUrl({ audioVersionId: id, filename: file })
+      : `/api/v1/audio-versions/${id}/assets/${file}${options.query}`;
+
+  return assetRoute(
+    new Request(`http://localhost${url}`, {
+      headers: options.range === undefined ? {} : { range: options.range },
     }),
     params(id, file),
   );
+};
 
 beforeAll(async () => {
-  for (const identity of [OWNER, STRANGER]) {
-    await prisma.user.upsert({
-      where: { mockIdentity: identity },
-      update: { allowlisted: true },
-      create: { mockIdentity: identity, allowlisted: true },
-    });
-  }
+  // One account. A stranger was created here for an ownership case the route no
+  // longer answers — ownership is now settled at issuance, by the reader route —
+  // and a fixture nothing uses is one more thing to keep true.
+  await prisma.user.upsert({
+    where: { mockIdentity: OWNER },
+    update: { allowlisted: true },
+    create: { mockIdentity: OWNER, allowlisted: true },
+  });
   const owner = await prisma.user.findUniqueOrThrow({
     where: { mockIdentity: OWNER },
   });
@@ -116,14 +137,14 @@ beforeAll(async () => {
 afterAll(async () => {
   await filesystemAssetStore.remove(storageKey);
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, STRANGER] } },
+    where: { mockIdentity: OWNER },
   });
   await prisma.$disconnect();
 });
 
 describe("serving an asset", () => {
   it("returns the whole file, typed from its extension", async () => {
-    const response = await get(versionId, "audio.m4a", { identity: OWNER });
+    const response = await get(versionId, "audio.m4a");
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("audio/mp4");
@@ -137,7 +158,6 @@ describe("serving an asset", () => {
 
   it("returns exactly the bytes a range asked for", async () => {
     const response = await get(versionId, "audio.m4a", {
-      identity: OWNER,
       range: "bytes=100-199",
     });
 
@@ -154,10 +174,7 @@ describe("serving an asset", () => {
   });
 
   it("returns the last bytes for a suffix range", async () => {
-    const response = await get(versionId, "audio.m4a", {
-      identity: OWNER,
-      range: "bytes=-50",
-    });
+    const response = await get(versionId, "audio.m4a", { range: "bytes=-50" });
 
     expect(response.status).toBe(206);
     expect(Buffer.from(await response.arrayBuffer())).toEqual(
@@ -167,7 +184,6 @@ describe("serving an asset", () => {
 
   it("answers 416 with the real length for a range past the end", async () => {
     const response = await get(versionId, "audio.m4a", {
-      identity: OWNER,
       range: "bytes=99999-",
     });
 
@@ -177,30 +193,79 @@ describe("serving an asset", () => {
     );
   });
 
-  it("refuses an anonymous caller", async () => {
-    expect((await get(versionId, "audio.m4a")).status).toBe(401);
+  it("refuses a request with no signature at all", async () => {
+    // What a browser sends if somebody types the path by hand, and what the
+    // reader used to send before the bundle started signing.
+    expect((await get(versionId, "audio.m4a", { query: "" })).status).toBe(401);
   });
 
-  it("refuses a signed-in stranger without revealing it exists", async () => {
-    // The assertion the anonymous case cannot make: a URL is the most
-    // forwardable thing in the product, and the version id inside one is not a
-    // capability.
-    const response = await get(versionId, "audio.m4a", { identity: STRANGER });
-    expect(response.status).toBe(404);
+  it("refuses a forged signature", async () => {
+    const honest = signAssetUrl({
+      audioVersionId: versionId,
+      filename: "audio.m4a",
+    });
+    const expires = new URL(`http://x${honest}`).searchParams.get("expires");
+
+    expect(
+      (
+        await get(versionId, "audio.m4a", {
+          query: `?expires=${expires}&signature=${"A".repeat(43)}`,
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("refuses a signature whose expiry has been pushed out", async () => {
+    // The tamper that matters: a held URL is a bearer credential for fifteen
+    // minutes, and the only thing stopping it being one forever is that the
+    // expiry is inside the signature.
+    const honest = signAssetUrl({
+      audioVersionId: versionId,
+      filename: "audio.m4a",
+    });
+    const signature = new URL(`http://x${honest}`).searchParams.get(
+      "signature",
+    );
+    const farFuture = Math.floor(Date.now() / 1000) + 86_400;
+
+    expect(
+      (
+        await get(versionId, "audio.m4a", {
+          query: `?expires=${farFuture}&signature=${signature}`,
+        })
+      ).status,
+    ).toBe(401);
+  });
+
+  it("refuses an expired signature", async () => {
+    const past = Math.floor(Date.now() / 1000) - 10;
+    // Signed honestly for a moment that has gone, which is the state a reader
+    // left open overnight is in.
+    const honest = signAssetUrl({
+      audioVersionId: versionId,
+      filename: "audio.m4a",
+    });
+    const signature = new URL(`http://x${honest}`).searchParams.get(
+      "signature",
+    );
+
+    expect(
+      (
+        await get(versionId, "audio.m4a", {
+          query: `?expires=${past}&signature=${signature}`,
+        })
+      ).status,
+    ).toBe(401);
   });
 
   it("refuses a filename that does not match the stored key", async () => {
     // The extension is the only record of the container format. Serving these
     // bytes as `audio.mp3` hands over a file that will not open.
-    expect(
-      (await get(versionId, "audio.mp3", { identity: OWNER })).status,
-    ).toBe(404);
+    expect((await get(versionId, "audio.mp3")).status).toBe(404);
   });
 
   it("refuses an asset type this recording does not have", async () => {
-    expect(
-      (await get(versionId, "marks.jsonl", { identity: OWNER })).status,
-    ).toBe(404);
+    expect((await get(versionId, "marks.jsonl")).status).toBe(404);
   });
 
   it("is the URL the reader bundle hands out", async () => {
@@ -220,8 +285,10 @@ describe("serving an asset", () => {
       ).json(),
     );
 
-    expect(bundle.audioUrl).toBe(
-      `/api/v1/audio-versions/${versionId}/assets/audio.m4a`,
+    expect(bundle.audioUrl).toMatch(
+      new RegExp(
+        `^/api/v1/audio-versions/${versionId}/assets/audio\\.m4a\\?expires=\\d+&signature=`,
+      ),
     );
     // No marks asset exists, and the bundle says so rather than pointing at one.
     expect(bundle.marksUrl).toBeNull();
@@ -233,9 +300,13 @@ describe("serving an asset", () => {
     // The asset's own measured duration, not the job's estimate.
     expect(bundle.durationMs).toBe(5_000);
 
-    // And it resolves: the URL the bundle gave, fetched through this route.
-    const file = bundle.audioUrl?.split("/").pop() ?? "";
-    expect((await get(versionId, file, { identity: OWNER })).status).toBe(200);
+    // And it resolves, exactly as given — no header, no session, which is the
+    // whole point: this is the request an `<audio>` element makes.
+    const response = await assetRoute(
+      new Request(`http://localhost${bundle.audioUrl ?? ""}`),
+      params(versionId, "audio.m4a"),
+    );
+    expect(response.status).toBe(200);
   });
 
   it("answers 404, not 500, when the bytes have gone missing", async () => {
@@ -245,9 +316,7 @@ describe("serving an asset", () => {
     // the `ENOENT` escaped as a 500 on every recording in the library.
     await filesystemAssetStore.remove(storageKey);
 
-    expect(
-      (await get(versionId, "audio.m4a", { identity: OWNER })).status,
-    ).toBe(404);
+    expect((await get(versionId, "audio.m4a")).status).toBe(404);
 
     await filesystemAssetStore.put(storageKey, new Uint8Array(BODY));
   });
@@ -260,9 +329,7 @@ describe("serving an asset", () => {
       data: { state: "DELETING" },
     });
 
-    expect(
-      (await get(versionId, "audio.m4a", { identity: OWNER })).status,
-    ).toBe(404);
+    expect((await get(versionId, "audio.m4a")).status).toBe(404);
 
     await prisma.asset.updateMany({
       where: { audioVersionId: versionId },

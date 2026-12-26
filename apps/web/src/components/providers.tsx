@@ -2,6 +2,7 @@
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
+import { Toaster } from "@/components/ui/sonner";
 import { useState, type ReactNode } from "react";
 import { ApiRequestError } from "@/lib/api-client";
 
@@ -48,7 +49,15 @@ export const Providers = ({ children }: { children: ReactNode }) => {
         harmless at the root: it opens no connection and issues no request
         until a component asks.
       */}
-      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+      <QueryClientProvider client={queryClient}>
+        {children}
+        {/*
+          At the root, so a toast raised on one page survives the navigation it
+          triggers — the generate confirmation offers "Watch it", and a Toaster
+          mounted inside the page would unmount with it.
+        */}
+        <Toaster />
+      </QueryClientProvider>
     </ThemeProvider>
   );
 };

@@ -9,8 +9,9 @@ import { MockApiBoundary } from "@/components/mock-api-boundary";
  *
  * Three nested gates, in this order, each answering a different question:
  *
- *  1. `MockApiBoundary` — is there a backend at all? Nothing below can work
- *     without one, and in phase 1 the backend is a service worker.
+ *  1. `MockApiBoundary` — is the mock serving yet? Only in mock builds: since
+ *     M05 the backend may be real route handlers, and the gate passes straight
+ *     through for those.
  *  2. `AppShell` — the navigation chrome.
  *  3. `WorkspaceGate` — is this person signed in, and allowed in?
  *

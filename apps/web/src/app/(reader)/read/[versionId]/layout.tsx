@@ -9,7 +9,7 @@ import { MockApiBoundary } from "@/components/mock-api-boundary";
  * depth is a different group. The URL is still `/read/[versionId]`; route
  * groups do not appear in it.
  *
- * It keeps the same access gate as the workspace, because the reader is just as
+ * It keeps the same gates as the workspace, because the reader is just as
  * private, but none of the navigation. D016: reading is the one task the
  * navigation competes with.
  *

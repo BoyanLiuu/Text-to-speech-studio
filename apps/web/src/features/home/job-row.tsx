@@ -49,11 +49,29 @@ const STAGE_LABEL: Record<JobStage["state"], string> = {
   CANCELLED: "cancelled",
 };
 
+/**
+ * Where a job's title leads.
+ *
+ * It used to be `/jobs?job=<id>`, a query nothing reads — so clicking a finished
+ * job went to the page you were already on and did nothing. The useful
+ * destination depends on what the job produced:
+ *
+ *  - a recording that exists, and a job that succeeded → the reader, which is
+ *    what you wanted the generation for;
+ *  - anything else → the document, where the recordings, the text and the
+ *    activity are. A failed or running job has no reader to open, and sending
+ *    someone to one that cannot play is worse than sending them nowhere.
+ */
+const destinationOf = (job: JobSummary): string =>
+  job.audioVersionId !== null && job.status === "SUCCEEDED"
+    ? `/read/${job.audioVersionId}`
+    : `/documents/${job.documentId}`;
+
 export const JobRow = ({ job }: { job: JobSummary }) => (
   <div className="flex items-start justify-between gap-4">
     <div className="min-w-0 space-y-1">
       <Link
-        href={`/jobs?job=${job.id}`}
+        href={destinationOf(job)}
         className="block truncate text-sm font-medium underline-offset-4 hover:underline"
       >
         {job.documentTitle}

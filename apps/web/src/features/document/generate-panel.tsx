@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type JobSummary,
   createGenerationRequestSchema,
   createGenerationResponseSchema,
   type CreateGenerationResponse,
@@ -11,11 +12,13 @@ import { formatMicrodollars } from "@readalong/shared/limits";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCheck, Loader2, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { voiceCatalogQuery } from "@/features/voice/catalog-query";
+import { JobRow } from "@/features/home/job-row";
 import { VoicePanel } from "@/features/voice/voice-panel";
 import { ApiRequestError, apiPost } from "@/lib/api-client";
 
@@ -45,6 +48,7 @@ export const GeneratePanel = ({
   suggestedVoiceId,
   languageCode,
   busyVoiceIds,
+  runningJobs,
 }: {
   documentId: string;
   /**
@@ -68,6 +72,8 @@ export const GeneratePanel = ({
    * has none.
    */
   busyVoiceIds: readonly string[];
+  /** The jobs working on this document right now, newest first. */
+  runningJobs: readonly JobSummary[];
 }) => {
   const router = useRouter();
   const queryClient = useQueryClient();
@@ -129,75 +135,145 @@ export const GeneratePanel = ({
         // here was a promise nothing kept.
         { idempotencyKey: crypto.randomUUID() },
       ),
-    onSuccess: () => {
+    onSuccess: (response) => {
       void queryClient.invalidateQueries();
+
+      /**
+       * A toast, not an inline alert.
+       *
+       * The panel beside it already changed — it now shows the running stages in
+       * place of the voice form — so a block of text saying "Started" repeated
+       * what was visible two inches above it and then stayed there. What was
+       * actually missing was acknowledgement that the click landed, which is
+       * what a toast is for.
+       *
+       * A cache hit is the exception and keeps its inline alert. Nothing
+       * started, so nothing on the page changed — and that is precisely when a
+       * message has to stay put rather than remove itself after four seconds.
+       * "Nothing was charged" is also worth being able to re-read.
+       */
+      if (response.cached) return;
+
+      toast.success("Generating", {
+        description:
+          "It carries on without you — you can leave this page. Each word is synthesized separately, so it takes a few minutes.",
+        action: { label: "Watch it", onClick: () => router.push("/jobs") },
+      });
     },
   });
 
   const refused =
     generate.error instanceof ApiRequestError ? generate.error : null;
 
+  /**
+   * While something is being made, the progress is the panel.
+   *
+   * A voice list and a cost breakdown answer "what shall I make" — a question
+   * already answered, and unanswerable again until this finishes. Leaving them
+   * in front of the reader put the one control that cannot act where the status
+   * should be, and the status itself a tab away under Activity: generation looks
+   * stuck because the page showing it is not the page you are on.
+   *
+   * Stages and their states, never a percentage or an estimated finish. §3
+   * forbids both and the reason is not pedantry — the provider reports neither,
+   * so any number here would be invented, and a reader who learns the number is
+   * invented stops trusting the ones that are real.
+   *
+   * The form stays reachable, because making a second recording in another
+   * voice is legitimate and the previous copy already offered it. It is just no
+   * longer the first thing on the page.
+   */
+  const inFlight = runningJobs.length > 0;
+
   return (
     // No border of its own. The picker inside is a `Card`, and a card inside a
     // bordered box is two frames around one thing.
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Generate a recording</h2>
+        <h2 className="text-sm font-semibold">
+          {inFlight ? "Being made now" : "Generate a recording"}
+        </h2>
         <Badge variant="outline" className="font-mono text-[10px]">
           MOCK
         </Badge>
       </div>
 
-      <VoicePanel
-        text={currentText}
-        language={language}
-        voiceId={voiceId}
-        onVoiceChange={setVoiceId}
-        onLanguageChange={setLanguage}
-        onEstimateChange={setEstimate}
-      />
-
-      <Button
-        className="w-full"
-        disabled={!voiceIsListed || generate.isPending || busy}
-        onClick={() => generate.mutate()}
-      >
-        {generate.isPending || busy ? (
-          <Loader2 className="animate-spin" aria-hidden />
-        ) : (
-          <Sparkles aria-hidden />
-        )}
-        {catalog.isPending
-          ? "Loading voices"
-          : catalog.data?.voices.length === 0
-            ? "No voice can read this"
-            : !voiceIsListed
-              ? "Choose a voice"
-              : busy
-                ? `Already being made with ${chosenVoiceName ?? voiceId}`
-                : // The price when it is known, as on the editor's button: the
-                  // figure on the control is what makes a deliberate press
-                  // deliberate. `Generate with <voice>` while the estimate is in
-                  // flight, because the voice is the other thing worth confirming
-                  // and the panel above already names the cost.
-                  estimate !== null
-                  ? `Generate for ${formatMicrodollars(estimate.reservedMicrodollars)}`
-                  : chosenVoiceName === null
-                    ? "Generate"
-                    : `Generate with ${chosenVoiceName}`}
-      </Button>
+      {inFlight ? (
+        <>
+          <ul className="divide-y rounded-md border">
+            {runningJobs.map((job) => (
+              <li key={job.id} className="px-3 py-3">
+                <JobRow job={job} />
+              </li>
+            ))}
+          </ul>
+          <p className="text-muted-foreground text-sm">
+            This updates itself — you can leave the page. Each word is
+            synthesized separately so the timings are measured rather than
+            guessed, which is why it is slow.
+          </p>
+        </>
+      ) : null}
 
       {/*
+        The form itself: in the flow when nothing is running, behind a disclosure
+        when something is. A `<details>` with an `sr-only` summary was the first
+        attempt and is worse than it looks — a screen reader announces a
+        collapsible section with nothing to collapse, and a controlled `open`
+        attribute with no `onToggle` fights whoever toggled it.
+      */}
+      <GenerateForm inFlight={inFlight}>
+        <VoicePanel
+          text={currentText}
+          language={language}
+          voiceId={voiceId}
+          onVoiceChange={setVoiceId}
+          onLanguageChange={setLanguage}
+          onEstimateChange={setEstimate}
+        />
+
+        <Button
+          className="w-full"
+          disabled={!voiceIsListed || generate.isPending || busy}
+          onClick={() => generate.mutate()}
+        >
+          {generate.isPending || busy ? (
+            <Loader2 className="animate-spin" aria-hidden />
+          ) : (
+            <Sparkles aria-hidden />
+          )}
+          {catalog.isPending
+            ? "Loading voices"
+            : catalog.data?.voices.length === 0
+              ? "No voice can read this"
+              : !voiceIsListed
+                ? "Choose a voice"
+                : busy
+                  ? `Already being made with ${chosenVoiceName ?? voiceId}`
+                  : // The price when it is known, as on the editor's button: the
+                    // figure on the control is what makes a deliberate press
+                    // deliberate. `Generate with <voice>` while the estimate is in
+                    // flight, because the voice is the other thing worth confirming
+                    // and the panel above already names the cost.
+                    estimate !== null
+                    ? `Generate for ${formatMicrodollars(estimate.reservedMicrodollars)}`
+                    : chosenVoiceName === null
+                      ? "Generate"
+                      : `Generate with ${chosenVoiceName}`}
+        </Button>
+
+        {/*
         Said once the button is disabled, because a disabled control that only
         restates its own state answers nothing — the question it provokes is
         "then what do I do", and the answer is "change the voice, or wait".
       */}
-      {busy ? (
-        <p className="text-muted-foreground text-sm">
-          Choose another voice to make a second recording, or wait for this one
-          to finish.
-        </p>
-      ) : null}
+        {busy ? (
+          <p className="text-muted-foreground text-sm">
+            Choose another voice to make a second recording, or wait for this
+            one to finish.
+          </p>
+        ) : null}
+      </GenerateForm>
 
       {generate.data?.cached === true ? (
         <Alert>
@@ -206,22 +282,6 @@ export const GeneratePanel = ({
           <AlertDescription>
             A recording of this text in this voice is already here, so nothing
             was generated and nothing was charged.
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      {generate.data?.job != null ? (
-        <Alert>
-          <Sparkles aria-hidden />
-          <AlertTitle>Started</AlertTitle>
-          <AlertDescription className="space-y-2">
-            <p>
-              It is running now. You can leave this page — it carries on without
-              you.
-            </p>
-            <Button size="sm" onClick={() => router.push("/jobs")}>
-              Watch it
-            </Button>
           </AlertDescription>
         </Alert>
       ) : null}
@@ -256,3 +316,28 @@ export const GeneratePanel = ({
     </div>
   );
 };
+
+/**
+ * The voice form: in the flow normally, behind a disclosure while generating.
+ *
+ * One subtree either way rather than two branches rendering the same children,
+ * which is what keeps the picker, the estimate and the button from drifting
+ * between the two states.
+ */
+const GenerateForm = ({
+  inFlight,
+  children,
+}: {
+  inFlight: boolean;
+  children: ReactNode;
+}) =>
+  inFlight ? (
+    <details>
+      <summary className="text-muted-foreground cursor-pointer list-none text-sm underline underline-offset-4">
+        Make another recording in a different voice
+      </summary>
+      <div className="mt-3 space-y-3">{children}</div>
+    </details>
+  ) : (
+    <div className="space-y-3">{children}</div>
+  );

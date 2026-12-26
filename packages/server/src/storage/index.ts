@@ -7,6 +7,11 @@
  */
 export { assetKey } from "./keys.ts";
 export {
+  signAssetUrl,
+  verifyAssetUrl,
+  type SignatureVerdict,
+} from "./signing.ts";
+export {
   removeAudioVersion,
   removeDocument,
   type RemovalOutcome,

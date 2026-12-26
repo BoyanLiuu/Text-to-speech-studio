@@ -2,6 +2,7 @@ import { COST, RATE } from "@readalong/shared/limits";
 import { admitDraft } from "@readalong/shared/text";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/database/index.ts";
+import { reportBudget } from "../src/repositories/budget.ts";
 import {
   admitGeneration,
   type AdmissionInput,
@@ -262,7 +263,10 @@ describe("admitGeneration", () => {
     // one that only fits if the first is ignored is how the cap gets exceeded.
     const first = await admitGeneration({
       ...base,
-      reservedMicrodollars: COST.monthlySynthesisCapMicrodollars - 10,
+      // Almost all of what is LEFT, not of the cap: the allowance is shared
+      // with everything else in this database, so a figure derived from the cap
+      // alone is refused the moment a real recording holds a reservation.
+      reservedMicrodollars: (await reportBudget()).available - 10,
     });
     expect(first.ok).toBe(true);
 

@@ -11,7 +11,7 @@ import {
 import { isRunningJobStatus, type StageType } from "@readalong/shared/domain";
 import { POLLING, formatMicrodollars } from "@readalong/shared/limits";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, HelpCircle, RotateCcw } from "lucide-react";
+import { AlertTriangle, FilePlus2, HelpCircle, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -124,6 +124,43 @@ export const JobsView = () => {
   const done = all.filter(
     (job) => job.status === "SUCCEEDED" || job.status === "CANCELLED",
   );
+
+  /**
+   * Nothing at all is one empty state, not four.
+   *
+   * The three sections are a partition, so an account with no generations said
+   * "Nothing is running", then "Nothing is being generated", "Nothing needs
+   * attention" and "Nothing has finished yet" — four negatives down the page,
+   * none of them telling a first-time user what to do instead. The per-section
+   * messages are kept for an account that HAS jobs, where "Nothing needs
+   * attention" is reassurance rather than noise.
+   */
+  if (all.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Jobs</h1>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Generations appear here while they run, and stay until you delete
+            the recording.
+          </p>
+        </div>
+
+        <div className="rounded-md border border-dashed px-6 py-10 text-center">
+          <p className="text-sm font-medium">No generations yet</p>
+          <p className="text-muted-foreground mt-1 text-sm">
+            Pick a reading and a voice, and this page will track it.
+          </p>
+          <Button size="sm" className="mt-3" asChild>
+            <Link href="/new">
+              <FilePlus2 aria-hidden />
+              New reading
+            </Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-8">

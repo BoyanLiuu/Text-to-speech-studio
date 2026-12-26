@@ -268,6 +268,7 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
             documentId={documentId}
             currentText={currentText}
             suggestedVoiceId={versions[0]?.voiceId ?? readLastVoice()}
+            runningJobs={running}
             languageCode={document.languageCodes[0] ?? null}
             busyVoiceIds={running.map((job) => job.voiceId)}
           />

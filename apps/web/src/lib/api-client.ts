@@ -70,6 +70,28 @@ const mockIdentityHeader = (): Record<string, string> => {
   return { [MOCK_IDENTITY_HEADER]: MOCK_IDENTITIES[key].userId };
 };
 
+/**
+ * What every request to `/api/v1` carries, in one place.
+ *
+ * Spread by all four builders, and that is the point rather than tidiness: the
+ * identity header was added to `apiGet` alone and silently missing from the
+ * other three, so against the real API the browser could read everything and
+ * write nothing. Saving a document answered "No active session" while the
+ * library it would have joined was on screen, loaded, from the same account.
+ *
+ * Nothing caught it. The mock answers from a service worker that reads the
+ * session out of local storage and never looks at a header; the route checks
+ * call handlers as functions and build headers by hand. Only the real app in a
+ * real browser goes through here, and until M06 nothing had.
+ *
+ * A single helper does not make the next omission impossible, but it makes it
+ * one line in one file instead of four copies that have to agree.
+ */
+const baseHeaders = (): Record<string, string> => ({
+  accept: "application/json",
+  ...mockIdentityHeader(),
+});
+
 const parseErrorBody = (status: number, payload: unknown): never => {
   const parsed = apiErrorSchema.safeParse(payload);
   if (parsed.success) throw new ApiRequestError(status, parsed.data);
@@ -85,7 +107,7 @@ export const apiGet = async <T extends z.ZodType>(
 ): Promise<z.infer<T>> => {
   const response = await fetch(path, {
     method: "GET",
-    headers: { accept: "application/json", ...mockIdentityHeader() },
+    headers: baseHeaders(),
     // Private responses are never stored. ARCHITECTURE.md §8.
     cache: "no-store",
     signal: init?.signal,
@@ -108,6 +130,19 @@ export const apiGet = async <T extends z.ZodType>(
 /**
  * A request whose 200 body may be `null` — currently only `/api/v1/session`,
  * where "nobody is signed in" is a successful answer rather than a 401.
+ *
+ * It sends the identity header for the same reason every other request does,
+ * and the omission was the most expensive one possible: its only caller asks
+ * *who am I*, so without the header the app asked that question anonymously,
+ * was correctly told "nobody", and showed "Sign in to continue" against a
+ * backend holding a perfectly good session. Every other request carried the
+ * header and would have worked; the one that decides whether you are signed in
+ * could not.
+ *
+ * Invisible to every test: the mock answers from a service worker that reads the
+ * session out of local storage directly, and the route checks are called as
+ * functions with headers built by hand. Only the real app, in a real browser,
+ * goes through this function to that route.
  */
 export const apiGetNullable = async <T extends z.ZodType>(
   path: string,
@@ -116,7 +151,7 @@ export const apiGetNullable = async <T extends z.ZodType>(
 ): Promise<z.infer<T> | null> => {
   const response = await fetch(path, {
     method: "GET",
-    headers: { accept: "application/json" },
+    headers: baseHeaders(),
     cache: "no-store",
     signal: init?.signal,
   });
@@ -153,7 +188,7 @@ const sendJson = async <T extends z.ZodType>(
   const response = await fetch(path, {
     method,
     headers: {
-      accept: "application/json",
+      ...baseHeaders(),
       ...(body === undefined ? {} : { "content-type": "application/json" }),
       ...(init?.idempotencyKey === undefined
         ? {}

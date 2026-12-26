@@ -19,6 +19,9 @@ config({ path: new URL("../../.env", import.meta.url) });
 export default defineConfig({
   test: {
     include: ["scripts/**/*.check.ts"],
+    // Stops the run before it starts if a worker is up — see the file for why
+    // that is worth a guard rather than a note.
+    globalSetup: ["scripts/no-worker.setup.ts"],
     // One at a time. Every app in this workspace draws on one Supabase project
     // whose session pooler allows fifteen clients in total, and a file is a
     // process with a pool of its own.

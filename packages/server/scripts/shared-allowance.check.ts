@@ -2,7 +2,7 @@ import { COST, RATE } from "@readalong/shared/limits";
 import { admitDraft } from "@readalong/shared/text";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { prisma } from "../src/database/index.ts";
-import { readUsageSummary } from "../src/repositories/budget.ts";
+import { readUsageSummary, reportBudget } from "../src/repositories/budget.ts";
 import {
   admitGeneration,
   type AdmissionInput,
@@ -28,7 +28,19 @@ import { createDocument } from "../src/repositories/writes.ts";
  * `admission.check.ts` gives: a transaction holds a connection for its whole
  * life, so firing more would queue on the pool instead of on the lock and the
  * test would measure the wrong thing.
+ *
+ * ### Sized against what is left, not against the cap
+ *
+ * These reserve almost everything, and "everything" is now shared with whatever
+ * else is in this database — including a recording made by hand in the browser,
+ * which is how this first failed. Reading the remaining allowance at the start
+ * of each case is not defensive tidiness: the pot being shared is the property
+ * under test, so a test that assumes it owns all of it is asserting against the
+ * thing it exists to prove.
  */
+
+/** What the shared pot has left right now, before this case commits anything. */
+const available = async (): Promise<number> => (await reportBudget()).available;
 
 const OWNERS = [
   "user_mock_shared_a",
@@ -128,10 +140,9 @@ afterAll(async () => {
 describe("the synthesis cap is one pot", () => {
   it("refuses an account whose own spending is nil but the pot is empty", async () => {
     // Account A takes almost all four dollars in one job.
-    const a = await makeAccount(
-      OWNERS[0],
-      COST.monthlySynthesisCapMicrodollars - 1_000,
-    );
+    // All but a sliver of what remains, so account B below has nothing to draw
+    // on whatever else this database already holds.
+    const a = await makeAccount(OWNERS[0], (await available()) - 1_000);
     const admitted = await admitGeneration(a.input);
     expect(admitted.ok).toBe(true);
 
@@ -159,7 +170,7 @@ describe("the synthesis cap is one pot", () => {
     // Each asks for a little over half the pot, simultaneously. The per-owner
     // row lock cannot order these — they are different rows — so without the
     // global lock both read "enough left" and both reserve.
-    const half = Math.floor(COST.monthlySynthesisCapMicrodollars / 2) + 1_000;
+    const half = Math.floor((await available()) / 2) + 1_000;
     const a = await makeAccount(OWNERS[0], half);
     const b = await makeAccount(OWNERS[1], half);
 
@@ -229,11 +240,16 @@ describe("the usage summary reports the shared pot", () => {
     const b = await makeAccount(OWNERS[1], 4_000);
     const summary = await readUsageSummary(b.ownerId);
 
+    // A's own figure, not one derived from the cap. An earlier version asserted
+    // `cap - 400_000` on both lines and was wrong by exactly whatever this
+    // database had already consumed — one recording made by hand in the browser
+    // was enough to break it. Nothing here owns the whole pot, which is the
+    // claim under test.
     expect(summary.synthesis.reservedMicrodollars).toBeGreaterThanOrEqual(
-      400_000,
+      a.input.reservedMicrodollars,
     );
     expect(summary.synthesis.availableMicrodollars).toBeLessThanOrEqual(
-      COST.monthlySynthesisCapMicrodollars - 400_000,
+      COST.monthlySynthesisCapMicrodollars - a.input.reservedMicrodollars,
     );
 
     // `jobsToday` is the documented exception and stays this account's own, so

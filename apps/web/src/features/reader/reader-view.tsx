@@ -562,20 +562,6 @@ export const ReaderView = ({ source }: { source: ReaderSource }) => {
           )}
         </header>
 
-        {data.synthetic ? (
-          <Alert className="mb-6">
-            <FlaskConical aria-hidden />
-            <AlertTitle>Spoken by a local voice, not the provider</AlertTitle>
-            <AlertDescription>
-              This is the one recording in the prototype with real matching
-              audio. It was produced on a development machine, one word at a
-              time, so that every timing in it is <em>measured</em> rather than
-              estimated — which is what makes it worth checking the highlighting
-              against. It sounds clipped for the same reason.
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
         {unavailable === null ? null : (
           <Alert className="mb-6">
             <Info aria-hidden />

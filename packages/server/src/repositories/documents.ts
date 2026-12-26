@@ -633,10 +633,33 @@ export const listVersionsForDocument = (
  * assets yet (the worker has not finished), assets being removed, and a
  * recording it can actually open. It is null only in the last case.
  */
+/**
+ * What this returns is NOT a `ReaderBundle`.
+ *
+ * It carries filenames where the bundle carries URLs, because signing needs
+ * `ASSET_URL_SECRET` and a repository that imported the signer would make every
+ * route in the app refuse to start without a secret only the reader needs. The
+ * route turns the two filenames into signed URLs and the result is a bundle.
+ *
+ * Spelled as its own type rather than left as `ReaderBundle`. It typechecked
+ * that way — both fields are strings — which is exactly the problem: the
+ * signature asserted a shape the value did not have, and the only thing making
+ * it true was a caller remembering to. "A cast asserts a shape that nothing
+ * verified" applies to a declared return type just as much.
+ */
+export type UnsignedReaderBundle = Omit<
+  ReaderBundle,
+  "audioUrl" | "marksUrl"
+> & {
+  /** Stored filename, e.g. `audio.m4a`, or null when there is no such asset. */
+  readonly audioFilename: string | null;
+  readonly marksFilename: string | null;
+};
+
 export const readReaderBundle = async (
   ownerId: string,
   versionId: string,
-): Promise<ReaderBundle | null> => {
+): Promise<UnsignedReaderBundle | null> => {
   const version = await prisma.audioVersion.findFirst({
     where: { id: versionId, document: { ownerId, deletedAt: null } },
     include: {
@@ -648,30 +671,33 @@ export const readReaderBundle = async (
   if (version === null) return null;
 
   /**
-   * The URL for one asset, or null when there is none to point at.
+   * The stored filename of one asset, or null when there is none.
    *
-   * The filename comes from the stored key rather than from a guess, because the
+   * A filename, not a URL: the caller turns it into a signed one. Signing needs
+   * `ASSET_URL_SECRET`, and `storage/env.ts` validates that at import — so a
+   * repository importing the signer would make every route in the app refuse to
+   * start without a secret only the reader needs. The same reason `removal.ts`
+   * lives outside this layer.
+   *
+   * The name comes from the stored key rather than from a guess, because the
    * extension is the only record of the container format — `audioExtensionFor`
-   * reads it back off this URL, and a name that disagrees with the bytes is a
+   * reads it back off the URL, and a name that disagrees with the bytes is a
    * download that will not open.
    *
-   * An asset being removed is not served. §4 keeps a version "listed and
-   * unusable until removal is confirmed", and handing out a URL for a file that
-   * is on its way out is the unusable half not being honoured.
+   * An asset being removed is not offered. §4 keeps a version "listed and
+   * unusable until removal is confirmed", and handing out a link to a file on
+   * its way out is the unusable half not being honoured.
    */
-  const urlFor = (type: AssetType): string | null => {
-    const asset = version.assets.find(
-      (candidate) => candidate.type === type && candidate.state === "READY",
-    );
-    if (asset === undefined) return null;
-    const filename = asset.storageKey.split("/").pop();
-    return filename === undefined
-      ? null
-      : `/api/v1/audio-versions/${version.id}/assets/${filename}`;
-  };
+  const filenameOf = (type: AssetType): string | null =>
+    version.assets
+      .find(
+        (candidate) => candidate.type === type && candidate.state === "READY",
+      )
+      ?.storageKey.split("/")
+      .pop() ?? null;
 
-  const audioUrl = urlFor("AUDIO");
-  const marksUrl = urlFor("MARKS");
+  const audioFilename = filenameOf("AUDIO");
+  const marksFilename = filenameOf("MARKS");
 
   return {
     version: toAudioVersion(version),
@@ -684,11 +710,11 @@ export const readReaderBundle = async (
     snapshotText: version.snapshot.text,
     snapshotHash: version.snapshot.hash,
     snapshotIsExact: true,
-    audioUrl,
-    marksUrl,
+    audioFilename,
+    marksFilename,
     unavailable: version.deleting
       ? "ASSETS_DELETED"
-      : audioUrl === null && marksUrl === null
+      : audioFilename === null && marksFilename === null
         ? "ASSETS_PENDING"
         : null,
     // The asset's own measured duration, not the job's estimate. §6 asks for the
