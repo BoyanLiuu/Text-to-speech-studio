@@ -1,4 +1,4 @@
-import { TEXT } from "../limits";
+import { TEXT } from "../limits/index.ts";
 
 /**
  * A title taken from the text itself.

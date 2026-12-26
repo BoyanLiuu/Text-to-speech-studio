@@ -3,11 +3,11 @@ import type {
   DocumentQuery,
   DocumentStatus,
   DocumentSummary,
-} from "../contracts/index";
+} from "../contracts/index.ts";
 // The one definition. It used to be a private copy here, which meant the
 // browser's idea of a match and the stored key SQL compares could drift apart
 // silently — the exact failure the stored key exists to make impossible.
-import { searchKey } from "./keys";
+import { searchKey } from "./keys.ts";
 
 /**
  * Filtering, sorting and paging a library.

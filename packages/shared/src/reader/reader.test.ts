@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { buildByteBoundaryMap, toUtf16Index, UNMAPPED } from "./offsets";
-import { followDelta } from "./follow";
-import { findParagraphAt, splitParagraphs } from "./paragraphs";
+import { buildByteBoundaryMap, toUtf16Index, UNMAPPED } from "./offsets.ts";
+import { followDelta } from "./follow.ts";
+import { findParagraphAt, splitParagraphs } from "./paragraphs.ts";
 import {
   compileMarks,
   findActiveIndex,
   findIndexAtOffset,
   parseMarks,
-} from "./marks";
+} from "./marks.ts";
 
 /**
  * The arithmetic the reader is built on. Every bug in here is invisible in

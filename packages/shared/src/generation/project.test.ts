@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { JobStage, JobSummary } from "../contracts/index";
+import type { JobStage, JobSummary } from "../contracts/index.ts";
 import {
   aggregateStatus,
   projectJob,
@@ -7,7 +7,7 @@ import {
   retryableStages,
   SCENARIO_SCHEDULES,
   type JobSimulation,
-} from "./index";
+} from "./index.ts";
 
 /**
  * The projection is the correctness core of the generation simulator: a job's

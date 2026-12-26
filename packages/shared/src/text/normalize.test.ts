@@ -5,7 +5,7 @@ import {
   countUtf8Bytes,
   normalizeText,
   type NormalizationResult,
-} from "./normalize";
+} from "./normalize.ts";
 
 const ok = (result: NormalizationResult) => {
   if (!result.ok) {

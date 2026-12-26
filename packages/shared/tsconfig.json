@@ -9,7 +9,15 @@
     "isolatedModules": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+
+    // Relative imports here carry explicit `.ts` extensions, like the ones in
+    // `packages/server`. Node's ESM resolver does not guess extensions, and this
+    // package is imported by plain Node processes — the generation worker and
+    // the seed script — not only by bundlers. Leaving them off worked under Next
+    // and vitest and made the worker unstartable with ERR_MODULE_NOT_FOUND,
+    // which no test could see because every test runs under a bundler.
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts"],
   "exclude": ["node_modules"]

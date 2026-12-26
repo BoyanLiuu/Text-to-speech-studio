@@ -16,13 +16,13 @@
  * ("empty/invalid/oversize content blocks generation and remains editable").
  */
 
-import { TEXT } from "../limits/index";
+import { TEXT } from "../limits/index.ts";
 import {
   measure,
   normalizeText,
   type NormalizationIssue,
   type TextMeasurements,
-} from "./normalize";
+} from "./normalize.ts";
 
 export type DraftProblem =
   /** Nothing to synthesize. Whitespace-only counts as empty. */

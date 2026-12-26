@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { AudioVersion, DocumentSummary, JobSummary } from "../contracts";
-import { deriveStorageBreakdown, reclaimableBytes } from "./breakdown";
-import { deriveLedger, outstandingFromLedger } from "./ledger";
+import type {
+  AudioVersion,
+  DocumentSummary,
+  JobSummary,
+} from "../contracts/index.ts";
+import { deriveStorageBreakdown, reclaimableBytes } from "./breakdown.ts";
+import { deriveLedger, outstandingFromLedger } from "./ledger.ts";
 
 /**
  * The arithmetic behind "can I generate right now, and if not what do I delete".

@@ -2,7 +2,7 @@ import {
   buildByteBoundaryMap,
   toUtf16Index,
   type ByteBoundaryMap,
-} from "./offsets";
+} from "./offsets.ts";
 
 /**
  * Speech marks: parsing, validation, and compilation into typed arrays.

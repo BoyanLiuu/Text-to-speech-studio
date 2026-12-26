@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deriveTitle } from "./title";
+import { deriveTitle } from "./title.ts";
 
 /**
  * The default title taken from the text.

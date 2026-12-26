@@ -1,8 +1,12 @@
-import type { ApiErrorCode } from "../domain/index";
-import { TEXT } from "../limits/index";
-import { hashCanonicalText } from "./hash";
-import { countUtf8Bytes } from "./normalize";
-import { describeProblem, validateDraft, type DraftProblem } from "./validate";
+import type { ApiErrorCode } from "../domain/index.ts";
+import { TEXT } from "../limits/index.ts";
+import { hashCanonicalText } from "./hash.ts";
+import { countUtf8Bytes } from "./normalize.ts";
+import {
+  describeProblem,
+  validateDraft,
+  type DraftProblem,
+} from "./validate.ts";
 
 /**
  * Whether a submitted draft may be stored, and what it becomes if so.

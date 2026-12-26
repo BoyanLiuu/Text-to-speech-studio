@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { hashCanonicalText } from "./hash";
-import { normalizeText } from "./normalize";
+import { hashCanonicalText } from "./hash.ts";
+import { normalizeText } from "./normalize.ts";
 
 describe("hashCanonicalText", () => {
   it("matches the known SHA-256 of a known string", () => {

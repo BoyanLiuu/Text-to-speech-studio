@@ -1,4 +1,4 @@
-import type { JobSummary } from "../contracts";
+import type { JobSummary } from "../contracts/index.ts";
 
 /**
  * The recent accounting entries, derived from the jobs themselves.

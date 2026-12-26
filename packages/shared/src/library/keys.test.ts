@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { searchKey, titleSortKey } from "./keys";
+import { searchKey, titleSortKey } from "./keys.ts";
 
 /**
  * The keys are only worth storing if sorting by them agrees with the comparison

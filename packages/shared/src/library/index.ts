@@ -1,2 +1,2 @@
-export * from "./keys";
-export * from "./query";
+export * from "./keys.ts";
+export * from "./query.ts";

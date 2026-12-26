@@ -1,5 +1,5 @@
-import type { EstimateResponse } from "../contracts/index";
-import { TEXT, reserveMicrodollars } from "../limits/index";
+import type { EstimateResponse } from "../contracts/index.ts";
+import { TEXT, reserveMicrodollars } from "../limits/index.ts";
 
 /**
  * What a generation would cost, and whether it is affordable.

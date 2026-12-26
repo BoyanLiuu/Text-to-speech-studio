@@ -5,7 +5,7 @@ export {
   type BuildCuesResult,
   type CueSource,
   type SubtitleCue,
-} from "./subtitles";
+} from "./subtitles.ts";
 export {
   EXPORT_FORMATS,
   exportAvailability,
@@ -13,11 +13,11 @@ export {
   type ExportAvailability,
   type ExportFormat,
   type ExportInputs,
-} from "./plan";
+} from "./plan.ts";
 export {
   TIMING_POLICY,
   audioExtensionFor,
   buildManifest,
   safeFilename,
   type ExportManifest,
-} from "./manifest";
+} from "./manifest.ts";

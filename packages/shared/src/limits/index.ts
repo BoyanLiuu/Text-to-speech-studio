@@ -100,4 +100,4 @@ export const reserveMicrodollars = (billedCharacters: number): number =>
 /** Microdollars as `$0.0000`. Display only; never round before accounting. */
 export const formatMicrodollars = (micros: number): string =>
   `$${(micros / MICRODOLLARS_PER_DOLLAR).toFixed(4)}`;
-export * from "./period";
+export * from "./period.ts";

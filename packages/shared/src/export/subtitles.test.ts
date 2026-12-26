@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { audioExtensionFor, buildManifest, safeFilename } from "./manifest";
-import { exportAvailability, zipContents } from "./plan";
-import { buildCues, toSrt, toVtt } from "./subtitles";
+import { audioExtensionFor, buildManifest, safeFilename } from "./manifest.ts";
+import { exportAvailability, zipContents } from "./plan.ts";
+import { buildCues, toSrt, toVtt } from "./subtitles.ts";
 
 /**
  * Every rule §6 states about subtitles, and each one is "do not invent timing"

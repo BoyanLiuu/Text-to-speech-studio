@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { COST, TEXT, reserveMicrodollars } from "../limits/index";
+import { COST, TEXT, reserveMicrodollars } from "../limits/index.ts";
 import {
   ESTIMATE_STAGES,
   estimateGeneration,
   judgeEstimate,
   remainingGenerationsOfSize,
-} from "./estimate";
+} from "./estimate.ts";
 
 /**
  * The figure a person reads before spending money, so these check that it is

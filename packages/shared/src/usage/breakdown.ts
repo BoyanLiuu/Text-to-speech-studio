@@ -1,4 +1,4 @@
-import type { AudioVersion } from "../contracts";
+import type { AudioVersion } from "../contracts/index.ts";
 
 /**
  * Where the storage went, and what is safe to remove.

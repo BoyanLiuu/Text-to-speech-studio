@@ -19,12 +19,12 @@ import {
   STAGE_STATES,
   STAGE_TYPES,
   VERSION_CAPABILITIES,
-} from "../domain/index";
+} from "../domain/index.ts";
 import {
   ADMISSION_REFUSALS,
   GENERATION_SCENARIOS,
-} from "../generation/scenarios";
-import { PAGINATION } from "../limits/index";
+} from "../generation/scenarios.ts";
+import { PAGINATION } from "../limits/index.ts";
 
 export const SCHEMA_VERSION = 1;
 

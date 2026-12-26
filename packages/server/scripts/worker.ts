@@ -1,6 +1,24 @@
 #!/usr/bin/env node
-import { sweepAbandonedStages } from "../src/repositories/claim.ts";
-import { defaultDependencies, runOneStage } from "../src/generation/worker.ts";
+import { config } from "dotenv";
+
+/**
+ * The worker fills its own environment, before anything that reads it.
+ *
+ * `database/env.ts` and `storage/env.ts` both validate at import and neither
+ * loads `.env` — deliberately, because "a library somewhere down the import
+ * graph" resolving the repository root is wrong the moment a bundler emits it
+ * elsewhere. So loading belongs to whoever starts the process: `next.config.ts`
+ * for the web app, `prisma.config.ts` for migrations, `vitest.database.config.ts`
+ * for the checks, and this line for the worker.
+ *
+ * It must come before the imports below, which is why it is not grouped with
+ * them: those modules validate the environment as they load.
+ */
+config({ path: new URL("../../../.env", import.meta.url) });
+
+const { sweepAbandonedStages } = await import("../src/repositories/claim.ts");
+const { defaultDependencies, runOneStage } =
+  await import("../src/generation/worker.ts");
 
 /**
  * The generation worker: claim a stage, synthesize it, record the outcome.

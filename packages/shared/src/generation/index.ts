@@ -1,2 +1,2 @@
-export * from "./scenarios";
-export * from "./project";
+export * from "./scenarios.ts";
+export * from "./project.ts";

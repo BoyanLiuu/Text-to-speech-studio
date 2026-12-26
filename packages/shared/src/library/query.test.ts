@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { documentQuerySchema, type DocumentSummary } from "../contracts/index";
-import { facetsOf, queryDocuments, statusOf } from "./query";
+import {
+  documentQuerySchema,
+  type DocumentSummary,
+} from "../contracts/index.ts";
+import { facetsOf, queryDocuments, statusOf } from "./query.ts";
 
 /**
  * These are the specification of what `GET /api/v1/documents` means. The mock

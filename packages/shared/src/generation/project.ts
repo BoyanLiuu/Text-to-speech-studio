@@ -1,15 +1,15 @@
-import type { JobStage, JobSummary } from "../contracts/index";
+import type { JobStage, JobSummary } from "../contracts/index.ts";
 import {
   isRetryableStageState,
   type JobStatus,
   type StageState,
   type StageType,
-} from "../domain/index";
+} from "../domain/index.ts";
 import {
   SCENARIO_SCHEDULES,
   type GenerationScenario,
   type StageSchedule,
-} from "./scenarios";
+} from "./scenarios.ts";
 
 /**
  * Where a simulated job has got to.

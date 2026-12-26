@@ -5,7 +5,7 @@ import {
   findVoice,
   voiceReads,
   voicesFor,
-} from "./catalog";
+} from "./catalog.ts";
 
 describe("catalog integrity", () => {
   it("has no duplicate voice ids", () => {

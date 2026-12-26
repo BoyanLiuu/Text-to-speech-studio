@@ -1,4 +1,4 @@
-import type { VersionCapability } from "../domain";
+import type { VersionCapability } from "../domain/index.ts";
 
 /**
  * Which exports a recording can actually produce.

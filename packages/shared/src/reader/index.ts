@@ -3,7 +3,7 @@ export {
   toUtf16Index,
   UNMAPPED,
   type ByteBoundaryMap,
-} from "./offsets";
+} from "./offsets.ts";
 export {
   compileMarks,
   findActiveIndex,
@@ -15,7 +15,11 @@ export {
   type MarkRejection,
   type ParsedMarks,
   type SpeechMark,
-} from "./marks";
-export { findParagraphAt, splitParagraphs, type Paragraph } from "./paragraphs";
-export { splitSentences, splitWords, type Segment } from "./segment";
-export { followDelta, type FollowViewport } from "./follow";
+} from "./marks.ts";
+export {
+  findParagraphAt,
+  splitParagraphs,
+  type Paragraph,
+} from "./paragraphs.ts";
+export { splitSentences, splitWords, type Segment } from "./segment.ts";
+export { followDelta, type FollowViewport } from "./follow.ts";

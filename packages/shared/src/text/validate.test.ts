@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { TEXT } from "../limits/index";
-import { validateDraft, type DraftProblem } from "./validate";
+import { TEXT } from "../limits/index.ts";
+import { validateDraft, type DraftProblem } from "./validate.ts";
 
 const codes = (problems: DraftProblem[]) => problems.map((p) => p.code).sort();
 
