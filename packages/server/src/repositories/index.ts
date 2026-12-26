@@ -17,6 +17,7 @@ export {
   type CompletionOutcome,
 } from "./claim.ts";
 export { readUsageSummary, reportBudget } from "./budget.ts";
+export { readLedger, recordLedgerEvent, type LedgerWrite } from "./ledger.ts";
 export type { AdmissionInput, AdmissionOutcome } from "./admission.ts";
 export {
   countDocuments,
@@ -35,7 +36,6 @@ export {
   listActiveJobs,
   listJobsForDocument,
   listJobs,
-  listRecentJobs,
 } from "./jobs.ts";
 export { retryStage } from "./retry.ts";
 export { createDocument, updateDocument } from "./writes.ts";

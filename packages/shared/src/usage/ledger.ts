@@ -20,7 +20,18 @@ import type { JobSummary } from "../contracts/index.ts";
  * account.
  */
 
-export type LedgerEntryKind = "reserved" | "consumed" | "released";
+/**
+ * How an event reads on the page, which is not how it is stored.
+ *
+ * `LEDGER_EVENT_KINDS` is the stored vocabulary — RESERVE, SETTLE, RELEASE,
+ * CORRECTION — and these are the words a reader sees. "consumed" rather than
+ * "settled" because the page is answering "where did my allowance go", and
+ * `corrected` exists so that a stored row always has somewhere to be shown: a
+ * kind the database can hold and the page cannot display is a row that vanishes
+ * from the only account anybody reads.
+ */
+export type LedgerEntryKind =
+  "reserved" | "consumed" | "released" | "corrected";
 
 export type LedgerEntry = {
   readonly id: string;
@@ -130,10 +141,21 @@ export const deriveLedger = (
 /**
  * What the ledger says is still outstanding.
  *
- * Exported so the page can be checked against itself: over a **complete** ledger
- * this must equal the `reservedMicrodollars` the usage summary reports, and a
- * page showing a ledger that does not add up to its own headline figure is worse
- * than one showing neither. A test holds the two together.
+ * Exported so the page can be checked against the figure beside it — but the
+ * relationship is **not equality**, and this docblock claimed it was until the
+ * first real test of it said otherwise.
+ *
+ * The two sides have different granularity. `readBudget` derives from *jobs*,
+ * and a job is wholly reserved or wholly consumed: one stage settled and the
+ * other still running leaves the job non-terminal, so its whole reservation
+ * counts as outstanding. This sums *events*, which are per stage, so it reports
+ * the half that genuinely remains.
+ *
+ * So the invariant is `outstandingFromLedger(complete) <= reserved`, with
+ * equality exactly when no stage of any unfinished job has settled. The
+ * derivation over-reports, deliberately and in the safe direction — §4 asks for
+ * "conservative cost exposure", and admission refusing slightly early costs a
+ * user a wait while the opposite costs money.
  *
  * Over the truncated list the page displays it means nothing — the oldest
  * entries are missing — which is why the page shows the summary's figure as the

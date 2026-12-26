@@ -3,6 +3,7 @@
 import { ShieldX } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { MOCK_API_ENABLED } from "@/mocks/enabled";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/hooks/use-session";
@@ -64,13 +65,30 @@ export const WorkspaceGate = ({ children }: { children: ReactNode }) => {
           account at all.
         </p>
         <div className="flex gap-2">
-          <Button size="sm" asChild>
-            <Link href="/sign-in">Sign in</Link>
-          </Button>
+          {/*
+            Only where there is somewhere to go. In a build without the mock,
+            `/sign-in` renders "no sign-in in this build" — so offering the
+            button sent the reader to a page whose only message is that the thing
+            they just clicked does not exist. A dead end dressed as the next
+            step, which is worse than saying nothing.
+
+            Clerk arrives at M09 and this becomes unconditional again.
+          */}
+          {MOCK_API_ENABLED ? (
+            <Button size="sm" asChild>
+              <Link href="/sign-in">Sign in</Link>
+            </Button>
+          ) : null}
           <Button size="sm" variant="outline" asChild>
             <Link href="/demo">Browse the demos</Link>
           </Button>
         </div>
+        {MOCK_API_ENABLED ? null : (
+          <p className="text-muted-foreground text-sm">
+            This build has no sign-in screen yet — Google sign-in through Clerk
+            arrives at M09.
+          </p>
+        )}
       </div>
     );
   }

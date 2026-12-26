@@ -1,6 +1,5 @@
 import { usageDetailSchema } from "@readalong/shared/contracts";
 import {
-  deriveLedger,
   deriveStorageBreakdown,
   reclaimableBytes,
 } from "@readalong/shared/usage";
@@ -8,17 +7,16 @@ import { apiOk, authorized } from "@readalong/server/http";
 import {
   listDocumentTitles,
   listOwnerVersions,
-  listRecentJobs,
+  readLedger,
   readUsageSummary,
 } from "@readalong/server/repositories";
 
 /**
- * How many ledger entries the page shows, and how many jobs that takes.
+ * How many ledger entries the page shows.
  *
- * The same number for both, which `listRecentJobs` explains: ordered by last
- * change, `n` jobs provably supply the newest `n` entries. Passed to
- * `deriveLedger` explicitly rather than left to its default, because the
- * guarantee only holds while the two agree.
+ * Now simply a row limit. It used to be a limit on *jobs*, with an argument
+ * about why `n` jobs supply the newest `n` derived entries — true, and no longer
+ * needed: the events are rows, so the newest `n` of them is a query.
  */
 const LEDGER_LIMIT = 20;
 
@@ -28,11 +26,18 @@ const LEDGER_LIMIT = 20;
  * Separate from `/usage` because the dashboard embeds that one, and assembling a
  * per-document breakdown on every home-page load is work nobody asked for.
  *
- * Both derivations come from `packages/shared` — the same `deriveStorageBreakdown`,
- * `reclaimableBytes` and `deriveLedger` the mock calls. What differs between the
- * two implementations is only where the rows come from, which is the point: a
- * second implementation of "which bytes are reclaimable" is how the meter and the
- * list beneath it come to disagree.
+ * The storage breakdown comes from `packages/shared` — the same
+ * `deriveStorageBreakdown` and `reclaimableBytes` the mock calls, because a
+ * second implementation of "which bytes are reclaimable" is how the meter and
+ * the list beneath it come to disagree.
+ *
+ * The ledger no longer does. It used to be `deriveLedger` over the jobs, which
+ * was the best a backend with no event record could do and could not represent a
+ * retry: a job carries one running total, so the entry was a lump dated at
+ * acceptance and the retry that committed the money showed nothing. These are
+ * now the recorded events. The mock still derives, and still must — it has no
+ * ledger — which is a divergence in *history*, not in any figure the two agree
+ * on.
  *
  * The four reads go in parallel and nothing here writes. That is worth saying
  * because the mock's version of this handler cannot: reading jobs there
@@ -41,11 +46,11 @@ const LEDGER_LIMIT = 20;
  * are rows and a read is a read.
  */
 export const GET = authorized(async (user) => {
-  const [summary, titles, versions, jobs] = await Promise.all([
+  const [summary, titles, versions, ledger] = await Promise.all([
     readUsageSummary(user.id),
     listDocumentTitles(user.id),
     listOwnerVersions(user.id),
-    listRecentJobs(user.id, LEDGER_LIMIT),
+    readLedger(user.id, LEDGER_LIMIT),
   ]);
 
   const breakdown = deriveStorageBreakdown(titles, versions);
@@ -56,6 +61,6 @@ export const GET = authorized(async (user) => {
       ...breakdown,
       reclaimableBytes: reclaimableBytes(breakdown),
     },
-    ledger: deriveLedger(jobs, LEDGER_LIMIT),
+    ledger,
   });
 });

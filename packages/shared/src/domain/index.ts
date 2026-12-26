@@ -169,7 +169,26 @@ export const exportFormatsFor = (
 export const READER_THEMES = ["light", "dark", "sepia", "system"] as const;
 export type ReaderTheme = (typeof READER_THEMES)[number];
 
-/** Append-only accounting event kinds. ARCHITECTURE.md §7. */
+/**
+ * The accounting events an append-only ledger records. ARCHITECTURE.md §7.
+ *
+ * `CORRECTION` has **no writer yet** — nothing in M06 discovers that a settled
+ * figure was wrong. It stays in the enum, and therefore in the CHECK, because a
+ * constraint narrower than its own enum is how `audio_versions.capability` came
+ * to reject the first valid row that used a third value.
+ *
+ * The distinction that carries the money:
+ *
+ *  - **SETTLE** — the reservation was spent, and that includes a *failed* stage:
+ *    the provider charges for the call it made, and §4 keeps that consumed
+ *    rather than returning it. This is the one most systems get wrong.
+ *  - **RELEASE** — given back, because nothing was submitted. Cancellation, and
+ *    nothing else.
+ *
+ * A stage whose outcome is unknown produces neither, and the money stays
+ * reserved until evidence arrives: §5's "do not release reservations merely
+ * because local timeout elapsed".
+ */
 export const LEDGER_EVENT_KINDS = [
   "RESERVE",
   "SETTLE",

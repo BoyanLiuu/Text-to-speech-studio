@@ -87,6 +87,7 @@ model User {
 
   documents Document[]
   jobs      GenerationJob[]
+  ledger    UsageLedgerEvent[]
 
   @@map("users")
   @@schema("text_to_speech_studio")
@@ -399,6 +400,7 @@ model GenerationJob {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   stages GenerationStage[]
+  ledger UsageLedgerEvent[]
 
   @@unique([ownerId, idempotencyKey])
   /// Admission counts this owner's unfinished jobs, and the jobs dashboard lists
@@ -406,6 +408,59 @@ model GenerationJob {
   @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
   @@index([documentId, createdAt(sort: Desc)])
   @@map("generation_jobs")
+  @@schema("text_to_speech_studio")
+}
+
+/// One accounting event, never updated and never deleted.
+///
+/// §7's `UsageLedger`: "append-only reservation/settlement/release/correction
+/// events with unique operation keys". It is a *record*, not the authority —
+/// `readBudget` still derives the figures admission spends against from the jobs
+/// themselves, because a derivation cannot drift from what it summarises. What
+/// the ledger adds is history the jobs cannot express: a job carries one running
+/// reservation total, so a retry showed as a single lump entry dated at
+/// acceptance, and the retry that actually committed the money got no entry at
+/// all.
+///
+/// The two are held together by a test rather than by hope:
+/// `outstandingFromLedger` over a complete ledger must equal the reserved figure
+/// the usage summary reports.
+model UsageLedgerEvent {
+  id String @id @default(uuid()) @db.Uuid
+
+  ownerId String @map("owner_id") @db.Uuid
+  owner   User   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  /// The job this event accounts for. Jobs outlive their documents on purpose —
+  /// §4 keeps the accounting after the asset is gone — so this survives a
+  /// deleted document too.
+  jobId String        @map("job_id") @db.Uuid
+  job   GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  /// One of `LEDGER_EVENT_KINDS`, with the CHECK written off that enum.
+  kind String
+
+  microdollars Int
+
+  /// Which stage and attempt this event belongs to. Both nullable for an event
+  /// about a whole job; every event M06 writes names a stage.
+  stageType String? @map("stage_type")
+  attempt   Int?
+
+  /// What makes writing this twice a no-op rather than double accounting.
+  ///
+  /// §4: "maintain unique ledger operation keys for reserve, settle, release,
+  /// correction". Shaped `<job>:<kind>:<stage>:<attempt>`, so a retried
+  /// completion, a replayed message or a second sweep records the event once —
+  /// which is the whole reason an append-only table is safe under at-least-once
+  /// delivery.
+  operationKey String @unique @map("operation_key")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  /// The usage page reads one owner's recent events, newest first.
+  @@index([ownerId, createdAt(sort: Desc), id(sort: Desc)])
+  @@map("usage_ledger")
   @@schema("text_to_speech_studio")
 }
 

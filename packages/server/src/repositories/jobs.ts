@@ -156,29 +156,6 @@ export const listActiveJobs = async (
 };
 
 /**
- * The newest jobs by last change, for the usage page's ledger.
- *
- * Ordered by `updatedAt` rather than `createdAt`, which is what makes `limit`
- * safe: every ledger entry is dated either a job's `createdAt` or its
- * `updatedAt`, and `updatedAt` is never the earlier of the two — so a job
- * outside the top `n` by `updatedAt` cannot own an entry newer than one the top
- * `n` already supply, and each of those contributes at least its `reserved`
- * entry. Asking for `n` jobs therefore yields the true newest `n` entries.
- */
-export const listRecentJobs = async (
-  ownerId: string,
-  limit: number,
-): Promise<JobSummary[]> => {
-  const rows = await prisma.generationJob.findMany({
-    where: { ownerId },
-    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-    take: limit,
-    select: SELECTION,
-  });
-  return rows.map(toSummary);
-};
-
-/**
  * A page of this owner's jobs, newest first.
  *
  * The dashboard's list. Offset paging with the id as tie-break, like the

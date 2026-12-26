@@ -5,6 +5,7 @@ import type {
 } from "@readalong/shared/domain";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
+import { recordLedgerEvent } from "./ledger.ts";
 
 /**
  * Taking a stage, and recording what happened to it.
@@ -227,7 +228,7 @@ export const completeStageWithAsset = async (input: {
 
     const job = await tx.generationJob.findUniqueOrThrow({
       where: { id: input.jobId },
-      select: { audioVersionId: true },
+      select: { audioVersionId: true, perStageMicrodollars: true },
     });
 
     const versionId =
@@ -288,27 +289,79 @@ export const completeStageWithAsset = async (input: {
       },
     });
 
+    /**
+     * The money settles with the outcome, in the same transaction.
+     *
+     * A succeeded stage consumed its reservation. Committing this separately
+     * would leave the two able to disagree — a stage that succeeded while its
+     * reservation stayed outstanding, which reads as money owed for work
+     * already done.
+     *
+     * `perStageMicrodollars`, never half the running total: the total grows with
+     * every retry, and halving an accumulated figure settles each retry for half
+     * as much again as the one before.
+     */
+    await recordLedgerEvent(tx, {
+      ownerId: input.ownerId,
+      jobId: input.jobId,
+      kind: "SETTLE",
+      microdollars: job.perStageMicrodollars,
+      stage: input.stage,
+      attempt: input.attempt,
+    });
+
     return "recorded";
   }, TRANSACTION_WINDOW);
 
 /** Record a stage that failed, with a short machine code and nothing else. */
 export const failStage = async (input: {
+  ownerId: string;
+  jobId: string;
   stageId: string;
+  stage: StageType;
   attempt: number;
   diagnosticCode: string;
-}): Promise<CompletionOutcome> => {
-  const settled = await prisma.generationStage.updateMany({
-    where: { id: input.stageId, attempt: input.attempt, state: "SUBMITTING" },
-    data: {
-      state: "FAILED",
-      endedAt: new Date(),
-      // A code, never a provider log line: §10 forbids content in logs and a
-      // diagnostic that quotes the provider is the easiest way to leak some.
-      diagnosticCode: input.diagnosticCode,
-    },
-  });
-  return settled.count === 0 ? "stale" : "recorded";
-};
+}): Promise<CompletionOutcome> =>
+  prisma.$transaction(async (tx) => {
+    const settled = await tx.generationStage.updateMany({
+      where: { id: input.stageId, attempt: input.attempt, state: "SUBMITTING" },
+      data: {
+        state: "FAILED",
+        endedAt: new Date(),
+        // A code, never a provider log line: §10 forbids content in logs and a
+        // diagnostic that quotes the provider is the easiest way to leak some.
+        diagnosticCode: input.diagnosticCode,
+      },
+    });
+    if (settled.count === 0) return "stale";
+
+    /**
+     * A failure SETTLES, it does not release.
+     *
+     * The surprising half of §4, and the one most systems get wrong: the
+     * provider charges for the call it made, so a failed stage has spent its
+     * reservation and the money is not reusable. `readBudget` already counts
+     * FAILED as consumed — a hole that was fixed there once — and the ledger has
+     * to agree with it or the page and the decision that spends money part ways.
+     *
+     * RELEASE is for a stage that was never submitted, which locally means
+     * cancellation and nothing else.
+     */
+    const job = await tx.generationJob.findUniqueOrThrow({
+      where: { id: input.jobId },
+      select: { perStageMicrodollars: true },
+    });
+    await recordLedgerEvent(tx, {
+      ownerId: input.ownerId,
+      jobId: input.jobId,
+      kind: "SETTLE",
+      microdollars: job.perStageMicrodollars,
+      stage: input.stage,
+      attempt: input.attempt,
+    });
+
+    return "recorded";
+  }, TRANSACTION_WINDOW);
 
 /**
  * Say the worker holding this stage is still alive.

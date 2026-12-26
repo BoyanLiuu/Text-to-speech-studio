@@ -1,8 +1,10 @@
 import { type ApiErrorCode } from "@readalong/shared/domain";
+import { STAGE_TYPES } from "@readalong/shared/domain";
 import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { recordLedgerEvent } from "./ledger.ts";
 import { withGlobalQuotaLock } from "./locks.ts";
 
 /**
@@ -354,8 +356,35 @@ export const admitGeneration = async (
             ],
           },
         },
-        select: { id: true, reservedMicrodollars: true },
+        select: {
+          id: true,
+          reservedMicrodollars: true,
+          perStageMicrodollars: true,
+        },
       });
+
+      /**
+       * The reservation, as two recorded events — one per stage.
+       *
+       * Per stage rather than one entry for the job, because that is the unit a
+       * retry adds to: a single job-level event could not be followed by a
+       * second one for the retried stage without the two disagreeing about what
+       * the job had committed. §4 reserves "each authorized stage and retries",
+       * and this is that sentence as rows.
+       *
+       * Inside the same transaction as the job, so the record and the money it
+       * describes commit together or not at all.
+       */
+      for (const stage of STAGE_TYPES) {
+        await recordLedgerEvent(tx, {
+          ownerId: input.ownerId,
+          jobId: job.id,
+          kind: "RESERVE",
+          microdollars: job.perStageMicrodollars,
+          stage,
+          attempt: 1,
+        });
+      }
 
       return {
         ok: true,

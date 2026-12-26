@@ -166,7 +166,10 @@ export const runOneStage = async (
     // The message goes to this process's stderr and nowhere persistent.
     console.error(`[worker] ${stage.type} stage failed`, error);
     await failStage({
+      ownerId: stage.ownerId,
+      jobId: stage.jobId,
       stageId: stage.stageId,
+      stage: stage.type,
       attempt: stage.attempt,
       diagnosticCode: SYNTHESIS_FAILED,
     });

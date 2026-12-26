@@ -245,7 +245,10 @@ describe("recording an outcome", () => {
 
     expect(
       await failStage({
+        ownerId: claimed.ownerId,
+        jobId: claimed.jobId,
         stageId: claimed.stageId,
+        stage: claimed.type,
         attempt: claimed.attempt,
         diagnosticCode: "SYNTHESIS_FAILED",
       }),

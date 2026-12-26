@@ -8,6 +8,7 @@ import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { recordLedgerEvent } from "./ledger.ts";
 import { withGlobalQuotaLock } from "./locks.ts";
 
 /**
@@ -194,6 +195,23 @@ export const retryStage = async (input: {
         where: { id: job.id },
         data: { reservedMicrodollars: job.reservedMicrodollars + perStage },
         select: { id: true, reservedMicrodollars: true },
+      });
+
+      /**
+       * The event the old usage page could not show.
+       *
+       * `reservedMicrodollars` is a running total, so a retried job appeared as
+       * one lump entry dated at acceptance — and the retry, the thing that
+       * actually committed more money, showed nothing. Keyed by the NEW attempt,
+       * so it is a distinct event from the first reservation of the same stage.
+       */
+      await recordLedgerEvent(tx, {
+        ownerId: input.ownerId,
+        jobId: job.id,
+        kind: "RESERVE",
+        microdollars: perStage,
+        stage: input.stage,
+        attempt: stage.attempt + 1,
       });
 
       return {

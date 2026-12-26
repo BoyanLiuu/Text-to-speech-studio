@@ -699,7 +699,7 @@ export const documentStorageSchema = z.object({
 
 export const ledgerEntrySchema = z.object({
   id: z.string(),
-  kind: z.enum(["reserved", "consumed", "released"]),
+  kind: z.enum(["reserved", "consumed", "released", "corrected"]),
   at: z.iso.datetime(),
   documentTitle: z.string(),
   microdollars: z.number().int().nonnegative(),
