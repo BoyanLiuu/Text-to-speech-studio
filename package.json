@@ -2,9 +2,11 @@
   "name": "text-to-speech-studio",
   "version": "0.1.0",
   "private": true,
-  "description": "Text To Speech Studio — interactive text-to-speech reader",
+  "description": "Text To Speech Studio \u2014 interactive text-to-speech reader",
   "scripts": {
     "dev": "pnpm --filter @readalong/web dev",
+    "dev:real": "pnpm --filter @readalong/web dev:real",
+    "worker": "pnpm --filter @readalong/server worker",
     "build": "pnpm --filter @readalong/web build",
     "start": "pnpm --filter @readalong/web start",
     "lint": "pnpm -r lint",
@@ -14,6 +16,8 @@
     "test": "pnpm -r test",
     "test:e2e": "pnpm --filter @readalong/web test:e2e",
     "verify:db": "pnpm --filter @readalong/server verify:db && pnpm --filter @readalong/web verify:db",
+    "db:migrate": "pnpm --filter @readalong/server migrate:deploy",
+    "db:seed": "pnpm --filter @readalong/server seed",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build",
     "postinstall": "pnpm --filter @readalong/server generate"
   },

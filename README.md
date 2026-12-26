@@ -1,16 +1,30 @@
 # ReadAlong Studio
 
 Turn text into speech, then read along with it. Paste an article or import a
-`.txt`/`.md` file, pick a voice, and the app synthesizes an MP3 together with
+`.txt`/`.md` file, pick a voice, and the app synthesizes audio together with
 word- and sentence-level timing. The reader plays that audio while highlighting
 the word being spoken, seeks to any word you click, and follows along until you
 scroll or select text yourself.
 
-**Status: phase 1, milestone M01 of 12.** Nothing is deployed and no external
-service is contacted. Every API response is served by a service worker running
-in your browser.
+**Status: phase 2, milestone M06 of 12 complete.** Nothing is deployed and no
+AWS resource exists. There are two ways to run it, and they are genuinely
+different products underneath — see below.
 
-## Quick start
+## Two modes
+
+|              | `pnpm dev`                        | `pnpm dev:real` + `pnpm worker`      |
+| ------------ | --------------------------------- | ------------------------------------ |
+| Port         | 3043                              | 3044                                 |
+| API          | a service worker in your browser  | Next.js route handlers               |
+| Data         | `localStorage`, seeded fixtures   | PostgreSQL via Prisma                |
+| Audio        | one committed fixture recording   | macOS `say`, synthesized per request |
+| Sign-in      | a screen that hands out a session | none yet — see below                 |
+| Needs `.env` | no                                | yes                                  |
+
+The mock mode is the approved phase-1 prototype and still the one the 145
+end-to-end tests drive. The real mode is what phase 2 built.
+
+## Quick start — mock mode
 
 ```bash
 corepack enable
@@ -18,93 +32,204 @@ pnpm install
 pnpm dev          # http://localhost:3043
 ```
 
-No `.env` file is needed. See `.env.example` for what arrives in later phases.
+No `.env` file is needed.
 
-## Why there is no backend yet
+## Quick start — real mode
 
-The build runs in four phases, and the first one delivers the **entire website
-as an interactive prototype against a mock API** — no database, no
-authentication provider, no cloud. The design is approved against something you
-can click before any of it is wired to a service that charges per character.
+Everything below runs locally. **No AWS account, credentials or deployment is
+involved at any point.**
 
-Phase 1 therefore makes **no external runtime requests at all**:
-`tests/e2e/offline-runtime.spec.ts` walks every route with all cross-origin
-traffic blocked at the network layer and fails if anything so much as reaches
-for a font.
+### 1. Prerequisites
 
-| Phase | Milestones | What exists                                                |
-| ----- | ---------- | ---------------------------------------------------------- |
-| 1     | M01–M04    | Complete interactive UX on mock APIs. **← here**           |
-| 2     | M05–M07    | Local PostgreSQL, real route handlers, a local worker      |
-| 3     | M08–M10    | Authorized cloud integration, bounded live synthesis tests |
-| 4     | M11–M12    | CI/CD and the first production release                     |
+- **Node 24** and pnpm via `corepack enable`.
+- **macOS**, for the worker only. It synthesizes with `say` and encodes with
+  `afconvert`; on any other platform the worker refuses to start rather than
+  inventing timings. The rest of the app runs anywhere.
+- A **PostgreSQL** database. This workspace shares one Supabase project with a
+  schema per app, so the connection strings come from there.
 
-Each phase ends at an approval gate.
+### 2. Configure
+
+```bash
+cp .env.example .env
+```
+
+Then fill in four things. `.env.example` explains each in full; the short
+version:
+
+| Variable           | What it is                                                                                             |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `DATABASE_URL`     | Runtime connection. The **transaction** pooler, port 6543.                                             |
+| `DIRECT_URL`       | Migrations only. The **session** pooler, port 5432, and it must carry `?schema=text_to_speech_studio`. |
+| `ASSET_ROOT`       | Absolute path where generated audio is written. `.assets/` in the repo is gitignored and fine.         |
+| `ASSET_URL_SECRET` | Signs the reader's asset URLs. 32+ characters: `openssl rand -base64 48`.                              |
+
+Two of those have sharp edges worth knowing before you debug them:
+
+- **`ASSET_ROOT` must be absolute.** The worker and `next dev` start from
+  different working directories, so a relative path makes the worker write files
+  the reader cannot find — and both halves look fine in isolation.
+- **`DATABASE_URL` must not carry `?schema=`.** Prisma treats it as the default
+  schema and emits unqualified SQL, which then fails with `relation "…" does not
+exist`. The schema belongs on `DIRECT_URL`.
+
+### 3. Migrate
+
+```bash
+pnpm db:migrate   # prisma migrate deploy
+pnpm db:seed      # the three mock identities
+```
+
+### 4. Run
+
+Two processes, in two terminals:
+
+```bash
+pnpm dev:real     # http://localhost:3044
+pnpm worker       # claims stages and synthesizes them
+```
+
+The worker prints `[worker] ready, engine macos-say` when it can run. If it
+refuses to start, it says which binary is missing.
+
+### 5. Sign in
+
+**There is no sign-in screen in real mode, and this is a known gap.** Mock
+sign-in hands an allowlisted session to whoever clicks a button, so it is
+compiled in only when `NEXT_PUBLIC_MOCK_API=enabled` — which `dev:real`
+deliberately does not set. Clerk replaces it at M09.
+
+Until then, set the session by hand. Open <http://localhost:3044/home>, then in
+the browser console **on that page**:
+
+```js
+localStorage.setItem("readalong:session", "boyan");
+location.reload();
+```
+
+`localStorage` is per-origin, so a value set on port 3043 does not exist on 3044.
+The identities are `boyan`, `reader` (both allowlisted) and `outsider` (not).
+
+### What to expect
+
+Generation is **slow and sounds clipped**, deliberately. Each word is synthesized
+on its own so that every timing is measured from the audio rather than estimated
+— roughly **one second per word, per stage**, and audio and timings are two
+separate stages. A 280-word document takes about seven minutes. M10 replaces this
+with AWS Polly.
 
 ## Commands
 
 Run from the repository root.
 
-| Command          | What it does                                                               |
-| ---------------- | -------------------------------------------------------------------------- |
-| `pnpm dev`       | Development server on port 3043, mock API enabled                          |
-| `pnpm build`     | Production build. **Deliberately builds without the mock API** — see below |
-| `pnpm typecheck` | `tsc --noEmit` across both packages                                        |
-| `pnpm lint`      | ESLint across both packages                                                |
-| `pnpm test`      | Vitest unit tests                                                          |
-| `pnpm test:e2e`  | Playwright, against a real production build                                |
-| `pnpm check`     | Everything above except `test:e2e`, in order                               |
+| Command           | What it does                                        |
+| ----------------- | --------------------------------------------------- |
+| `pnpm dev`        | Mock mode, port 3043                                |
+| `pnpm dev:real`   | Real mode, port 3044                                |
+| `pnpm worker`     | The generation worker (macOS only)                  |
+| `pnpm db:migrate` | Apply migrations                                    |
+| `pnpm db:seed`    | Seed the mock identities                            |
+| `pnpm test`       | Vitest, no database needed                          |
+| `pnpm verify:db`  | The checks that need the database                   |
+| `pnpm test:e2e`   | Playwright, against a production build in mock mode |
+| `pnpm check`      | typecheck, lint, format, test, build                |
+
+**Do not run `pnpm verify:db` while the worker is running.** The worker claims
+pending stages globally, so it takes the stages the checks create and both sides
+fail for reasons that look unrelated. `verify:db` refuses to start if it detects
+one, and tells you to `pkill -f scripts/worker.ts`.
 
 ## The mock API is a security boundary, not a convenience
 
 Phase 1 ships a sign-in screen that hands an allowlisted session to whoever
 clicks a button. That is correct for a local prototype and dangerous anywhere
-reachable, because the allowlist is the only thing standing between a visitor
-and a paid synthesis call.
+reachable, because the allowlist is the only thing standing between a visitor and
+a paid synthesis call.
 
 So the mock is **compiled in only when `NEXT_PUBLIC_MOCK_API=enabled` is set at
 build time.** `pnpm dev` sets it and the Playwright web server sets it; a plain
-`pnpm build` does not. A deployment nobody deliberately configured as a
-prototype therefore ships no mock API, no identities, and no way in — it renders
-"This build has no backend" and stops.
+`pnpm build` does not. A deployment nobody deliberately configured as a prototype
+therefore ships no mock API, no identities, and no mock sign-in.
 
-`apps/web/src/mocks/enabled.ts` has the full reasoning, including why this is
-not keyed off `NODE_ENV`.
+`apps/web/src/mocks/enabled.ts` has the full reasoning, including why this is not
+keyed off `NODE_ENV`.
+
+## Kill switches
+
+Two rows-level switches stop the product committing anything, without a deploy:
+
+```sql
+UPDATE text_to_speech_studio.runtime_controls
+   SET generation_enabled = FALSE WHERE id = 'singleton';
+```
+
+`generation_enabled` is checked at admission and again immediately before the
+provider call; `delivery_enabled` is checked when an asset URL is issued. **Reads
+fail closed** — a missing or unreadable row refuses both. Neither switch revokes:
+a provider call already made will be billed, and an issued URL stays valid until
+it expires.
+
+## External requests
+
+Phase 1 made **none**, and `tests/e2e/offline-runtime.spec.ts` still proves it:
+it walks every route with cross-origin traffic blocked and fails if anything
+reaches for a font.
+
+Phase 2 makes exactly one kind, and it is worth stating plainly rather than
+leaving "no external calls" to be read as literally true: **the database is
+Supabase, over the network.** The plan called for PostgreSQL in Docker; Docker is
+not installed on the development machine, and the deviation is recorded in the
+decision log. No AWS service is contacted, no AWS credentials are read, and
+nothing is deployed.
+
+## Phases
+
+| Phase | Milestones | What exists                                                 |
+| ----- | ---------- | ----------------------------------------------------------- |
+| 1     | M01–M04    | Complete interactive UX on mock APIs                        |
+| 2     | M05–M07    | PostgreSQL, real route handlers, a local worker. **← here** |
+| 3     | M08–M10    | Authorized cloud integration, bounded live synthesis tests  |
+| 4     | M11–M12    | CI/CD and the first production release                      |
+
+Each phase ends at an approval gate. Gate 2 reviews the deployment diff and cost
+estimates **before any AWS resource is created**.
 
 ## Layout
 
 ```text
 apps/web/            Next.js App Router application
-  src/app/           routes — (workspace) and (reader) are route groups, not URL segments
-  src/components/    app shell and shadcn/ui primitives
+  src/app/api/v1/    route handlers — the real API
   src/features/      feature-scoped UI
-  src/mocks/         MSW handlers, fixtures and the account-scoped local store
-  src/lib/           typed API client and formatting
+  src/mocks/         MSW handlers and the account-scoped local store
   tests/e2e/         Playwright
 packages/shared/     browser-safe contracts, domain vocabulary and limits
+packages/server/     Prisma, repositories, the worker, storage and signing
+  prisma/            schema and hand-qualified migrations
+  scripts/           the worker entry point and the *.check.ts database suites
 ```
 
-`packages/server` (M05), `apps/worker` (M06) and `infrastructure/cdk` (M09)
-arrive with their milestones. The workspace globs already cover them.
+`infrastructure/cdk` arrives at M07 as synth-only templates. The workspace globs
+already cover it.
 
 Two rules hold the package boundary: the browser imports `shared` only, and
-`shared` never imports anything above it. From M05 the server package may import
-`shared`, never the reverse.
+`shared` never imports anything above it. `packages/server` may import `shared`,
+never the reverse — and `shared` carries neither DOM nor Node types, which is why
+its relative imports all end in `.ts`: plain Node, which the worker is, does not
+guess extensions.
 
 ## Stack
 
 Next.js App Router, React, TypeScript, Tailwind v4, shadcn/ui, TanStack Query,
-Zod, MSW, Vitest, Playwright, pnpm workspaces. Later phases add Prisma with
-Supabase PostgreSQL, Clerk, and AWS Polly, S3, SQS, Lambda and SNS under CDK.
+Zod, Prisma with Supabase PostgreSQL, MSW, Vitest, Playwright, pnpm workspaces.
+Phase 3 adds Clerk, and AWS Polly, S3, SQS, Lambda and SNS under CDK.
 
-AWS Polly is the deliberate deviation from a simpler text-to-speech provider:
-its speech marks are the only word-level timing source, and word-level timing is
-the product.
+AWS Polly is the deliberate deviation from a simpler text-to-speech provider: its
+speech marks are the only word-level timing source, and word-level timing is the
+product.
 
 ## Design documents
 
 The architecture, decision record, feature designs, user flows and delivery plan
-are kept outside this repository and are not published. There are fifty accepted
-design decisions (D001–D050) behind the choices here; code comments cite them by
-number, so a `D0NN` reference in a comment points at that record rather than at
-anything in this tree.
+are kept outside this repository and are not published. Code comments cite
+accepted decisions by number, so a `D0NN` reference points at that record rather
+than at anything in this tree.
