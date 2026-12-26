@@ -10,6 +10,11 @@
 export { admitGeneration } from "./admission.ts";
 export { findAssetByVersion, type ServableAsset } from "./assets.ts";
 export {
+  readControls,
+  reportControls,
+  type RuntimeControls,
+} from "./controls.ts";
+export {
   claimStage,
   completeStageWithAsset,
   failStage,

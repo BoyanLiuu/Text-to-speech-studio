@@ -411,6 +411,43 @@ model GenerationJob {
   @@schema("text_to_speech_studio")
 }
 
+/// The two switches that stop the product spending money.
+///
+/// §7's "Runtime controls: generation and delivery switches, fail closed on
+/// unavailable configuration". A row rather than environment variables, and the
+/// difference is the whole point: an environment variable needs a deploy to
+/// change, and the moment you need a kill switch is the moment you cannot wait
+/// for one.
+///
+/// **One row, enforced.** The primary key is a constant, so a second
+/// configuration cannot exist to disagree with the first — §7 asks for a "unique
+/// active config constraint" and a singleton key is the cheapest form of it.
+/// Deleting the row does not re-enable anything: reads fail closed, so no row
+/// means no generation and no new signed URLs.
+///
+/// What the switches do NOT do (§10): revoke work already in flight or URLs
+/// already issued. A provider call that has been made is going to be billed
+/// whatever this says, and a signed URL stays valid until it expires. The
+/// switches stop new commitments, which is all a switch can honestly do.
+model RuntimeControls {
+  /// Always `singleton`. The CHECK is in the migration.
+  id String @id @default("singleton")
+
+  /// Checked at admission and again immediately before the provider call (§3).
+  /// Twice, because minutes pass between them and the second is the one standing
+  /// between a flipped switch and a paid request.
+  generationEnabled Boolean @default(true) @map("generation_enabled")
+
+  /// Checked when a signed asset URL is issued (§10). Not when one is redeemed:
+  /// an issued URL is a credential that has already been granted.
+  deliveryEnabled Boolean @default(true) @map("delivery_enabled")
+
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("runtime_controls")
+  @@schema("text_to_speech_studio")
+}
+
 /// One accounting event, never updated and never deleted.
 ///
 /// §7's `UsageLedger`: "append-only reservation/settlement/release/correction

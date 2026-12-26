@@ -36,7 +36,7 @@ import {
   serializeOneOf,
   usePreference,
 } from "@/hooks/use-preference";
-import { apiGet } from "@/lib/api-client";
+import { ApiRequestError, apiGet } from "@/lib/api-client";
 import { MOCK_IDENTITIES } from "@/mocks/identities";
 import { activeIdentityKey } from "@/mocks/session";
 import {
@@ -461,9 +461,21 @@ export const ReaderView = ({ source }: { source: ReaderSource }) => {
       <div className="mx-auto max-w-3xl space-y-3">
         <h1 className="text-xl font-semibold">Reader</h1>
         <p className="text-muted-foreground text-sm">
-          {source.kind === "api"
-            ? "This recording could not be opened."
-            : "This demo's files could not be loaded. They ship with the site, so this is usually a connection that dropped partway."}
+          {/*
+            The server's own words when it gave any, and the generic sentence
+            only when it did not.
+
+            "This recording could not be opened" is right for a dropped
+            connection and wrong for every deliberate refusal — a paused
+            delivery switch answers "playback is paused, the recording is intact
+            and nothing has been lost", and flattening that into "could not be
+            opened" tells somebody their recording is broken when it is not.
+          */}
+          {bundle.error instanceof ApiRequestError
+            ? bundle.error.message
+            : source.kind === "api"
+              ? "This recording could not be opened."
+              : "This demo's files could not be loaded. They ship with the site, so this is usually a connection that dropped partway."}
         </p>
         <div className="flex flex-wrap gap-2">
           {/* A retry, because the demo's query does not retry on its own —

@@ -4,6 +4,7 @@ import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { readControls } from "./controls.ts";
 import { recordLedgerEvent } from "./ledger.ts";
 import { withGlobalQuotaLock } from "./locks.ts";
 
@@ -123,6 +124,22 @@ export const admitGeneration = async (
         // The account vanished between authorization and here. Not reachable
         // through the UI; reachable through a deletion racing a generation.
         return refuse("NOT_FOUND", "No such account.");
+      }
+
+      /**
+       * The switch, before anything is looked up or reserved.
+       *
+       * §10 checks it "at admission and worker submission". First here because
+       * every check below this line costs a query, and because a refusal that
+       * arrives before the document is read cannot leak whether the document
+       * exists — the switch is a property of the product, not of the request.
+       */
+      const controls = await readControls(tx);
+      if (!controls.generationEnabled) {
+        return refuse(
+          "GENERATION_DISABLED",
+          "Generating speech is paused. Nothing was started, reserved or charged.",
+        );
       }
 
       const document = await tx.document.findFirst({

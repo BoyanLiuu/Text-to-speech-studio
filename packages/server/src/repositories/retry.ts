@@ -8,6 +8,7 @@ import { RATE, formatMicrodollars } from "@readalong/shared/limits";
 import { Prisma } from "../generated/prisma/client.ts";
 import { prisma } from "../database/index.ts";
 import { jobsOf, readBudget, runningCount } from "./budget.ts";
+import { readControls } from "./controls.ts";
 import { recordLedgerEvent } from "./ledger.ts";
 import { withGlobalQuotaLock } from "./locks.ts";
 
@@ -62,6 +63,16 @@ export const retryStage = async (input: {
         FOR UPDATE
       `;
       if (locked.length === 0) return refuse("NOT_FOUND", "No such account.");
+
+      // A retry commits another stage's worth, so it is a new commitment and
+      // the switch applies. §3 permits work already submitted to continue; it
+      // does not permit starting more.
+      if (!(await readControls(tx)).generationEnabled) {
+        return refuse(
+          "GENERATION_DISABLED",
+          "Generating speech is paused. Nothing was retried, reserved or charged.",
+        );
+      }
 
       const job = await tx.generationJob.findFirst({
         where: {

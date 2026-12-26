@@ -1,6 +1,9 @@
 import { readerBundleSchema } from "@readalong/shared/contracts";
 import { apiError, apiOk, authorized } from "@readalong/server/http";
-import { readReaderBundle } from "@readalong/server/repositories";
+import {
+  readReaderBundle,
+  reportControls,
+} from "@readalong/server/repositories";
 import { signAssetUrl } from "@readalong/server/storage";
 
 /**
@@ -31,6 +34,26 @@ export const GET = authorized<Context>(async (user, _request, context) => {
   const bundle = await readReaderBundle(user.id, id);
   // NOT_FOUND for another owner's recording as well as a missing one.
   if (bundle === null) return apiError("NOT_FOUND", "No such recording.");
+
+  /**
+   * The delivery switch, checked where §10 says: at signed URL issuance.
+   *
+   * Not when a URL is redeemed. An issued URL is a credential that has already
+   * been granted, and §10 is explicit that "existing provider work and issued
+   * URLs may continue" — so flipping this stops new listeners and leaves anyone
+   * mid-recording alone, for up to the fifteen minutes their URL has left.
+   *
+   * Refused outright rather than answering a bundle with null URLs. The reader
+   * reads a null `audioUrl` as "the assets are not ready", which is a different
+   * thing from "delivery is switched off" and would send somebody to wait for a
+   * worker that has nothing to do.
+   */
+  if (!(await reportControls()).deliveryEnabled) {
+    return apiError(
+      "DELIVERY_DISABLED",
+      "Playback is paused. The recording is intact and nothing has been lost.",
+    );
+  }
 
   // The filenames become signed URLs here, good for fifteen minutes (§10).
   const sign = (filename: string | null) =>

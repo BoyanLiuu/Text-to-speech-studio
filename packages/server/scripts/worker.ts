@@ -122,6 +122,15 @@ const main = async () => {
       continue;
     }
 
+    if (report.kind === "paused") {
+      // The stage went back to the queue untouched. Waiting the idle interval
+      // rather than spinning: with the switch off every claim ends here, and a
+      // tight loop would hammer the pooler for as long as the pause lasts.
+      console.log("[worker] generation is switched off; stage handed back");
+      await sleep(IDLE_PAUSE_MS);
+      continue;
+    }
+
     // Identifiers only. Never the text, never the provider's message — §10
     // forbids content in logs and this one is read over somebody's shoulder.
     console.log(

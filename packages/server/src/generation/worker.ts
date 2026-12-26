@@ -5,9 +5,11 @@ import {
   claimStage,
   completeStageWithAsset,
   failStage,
+  releaseClaim,
   touchStage,
   type ClaimedStage,
 } from "../repositories/claim.ts";
+import { reportControls } from "../repositories/controls.ts";
 import { sayProvider } from "./say-provider.ts";
 import type { SpeechProvider } from "./provider.ts";
 
@@ -34,6 +36,8 @@ import type { SpeechProvider } from "./provider.ts";
 
 export type StageReport =
   | { readonly kind: "idle" }
+  /** Claimed, then handed straight back because generation is switched off. */
+  | { readonly kind: "paused"; readonly stage: ClaimedStage }
   | { readonly kind: "recorded"; readonly stage: ClaimedStage }
   | { readonly kind: "stale"; readonly stage: ClaimedStage }
   | {
@@ -158,6 +162,28 @@ export const runOneStage = async (
 ): Promise<StageReport> => {
   const stage = await claimStage();
   if (stage === null) return { kind: "idle" };
+
+  /**
+   * The switch again, immediately before the provider call. §3 asks for exactly
+   * this: "recheck generation switch, reservation and persisted attempt
+   * immediately before provider request; fail closed."
+   *
+   * Twice is not redundant. Minutes pass between admission and this moment — a
+   * claim waits in the queue, and the stage ahead of it may have been
+   * synthesizing for an hour — so this is the check that stands between somebody
+   * flipping the switch and a request that costs money. Admission's check is the
+   * one that stops the queue growing; this is the one that stops it draining.
+   *
+   * The stage goes back to PENDING rather than failing. Nothing was attempted,
+   * so nothing failed, and a reservation held against a paused product is
+   * exactly what the sweep's NEEDS_RECONCILIATION is not for. When the switch
+   * comes back, the stage is claimable again with nothing lost.
+   */
+  const controls = await reportControls();
+  if (!controls.generationEnabled) {
+    await releaseClaim({ stageId: stage.stageId, attempt: stage.attempt });
+    return { kind: "paused", stage };
+  }
 
   let produced: Awaited<ReturnType<typeof produce>>;
   try {

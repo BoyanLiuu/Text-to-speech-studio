@@ -483,3 +483,27 @@ export const sweepAbandonedStages = async (input: {
 
   return count;
 };
+
+/**
+ * Hand a claimed stage back, untouched.
+ *
+ * For a worker that claimed a stage and then found it must not do the work —
+ * today, only because generation is switched off. The stage returns to PENDING
+ * at the **same attempt**, which is the difference between this and the sweep:
+ * nothing was attempted, so there is no attempt to retire and no result that
+ * could arrive late. A bumped attempt here would make the next claim look like a
+ * retry in the ledger, which charges money.
+ *
+ * Conditional on the attempt and the state, like every other write back to a
+ * claimed stage.
+ */
+export const releaseClaim = async (input: {
+  stageId: string;
+  attempt: number;
+}): Promise<CompletionOutcome> => {
+  const { count } = await prisma.generationStage.updateMany({
+    where: { id: input.stageId, attempt: input.attempt, state: "SUBMITTING" },
+    data: { state: "PENDING", startedAt: null, heartbeatAt: null },
+  });
+  return count === 0 ? "stale" : "recorded";
+};

@@ -321,6 +321,48 @@ describe("serving an asset", () => {
     await filesystemAssetStore.put(storageKey, new Uint8Array(BODY));
   });
 
+  it("refuses to issue a URL while delivery is paused", async () => {
+    /**
+     * §10 checks the delivery switch at signed URL issuance, not at redemption:
+     * an issued URL is a credential already granted, and "existing provider work
+     * and issued URLs may continue".
+     *
+     * Refused outright rather than answering a bundle with null URLs — the
+     * reader reads a null `audioUrl` as "the assets are not ready", which would
+     * send somebody to wait for a worker that has nothing to do.
+     */
+    await prisma.runtimeControls.update({
+      where: { id: "singleton" },
+      data: { deliveryEnabled: false },
+    });
+
+    try {
+      const response = await readerRoute(
+        new Request(
+          `http://localhost/api/v1/audio-versions/${versionId}/reader`,
+          { headers: { [MOCK_IDENTITY_HEADER]: OWNER } },
+        ),
+        { params: Promise.resolve({ id: versionId }) },
+      );
+      expect(response.status).toBe(503);
+      const body = (await response.json()) as { error: { code: string } };
+      // The code is what the reader branches on, and what an operator greps for.
+      expect(body.error.code).toBe("DELIVERY_DISABLED");
+
+      // A URL issued before the pause still works, which is the half the switch
+      // deliberately does not take away.
+      expect((await get(versionId, "audio.m4a")).status).toBe(200);
+    } finally {
+      // In a `finally`: these rows belong to the running application, and a
+      // failure here would otherwise leave playback paused for whoever looks
+      // next.
+      await prisma.runtimeControls.update({
+        where: { id: "singleton" },
+        data: { deliveryEnabled: true },
+      });
+    }
+  });
+
   it("stops serving once removal has begun", async () => {
     // §4 keeps a version listed and unusable until removal is confirmed. A URL
     // that still works is the "unusable" half not being honoured.

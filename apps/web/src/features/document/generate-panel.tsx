@@ -8,6 +8,7 @@ import {
   type EstimateResponse,
   type VoiceCatalog,
 } from "@readalong/shared/contracts";
+import type { ApiErrorCode } from "@readalong/shared/domain";
 import { formatMicrodollars } from "@readalong/shared/limits";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, CheckCheck, Loader2, Sparkles } from "lucide-react";
@@ -290,17 +291,7 @@ export const GeneratePanel = ({
         <Alert variant="destructive">
           <AlertTriangle aria-hidden />
           <AlertTitle>
-            {refused.code === "DUPLICATE_IN_FLIGHT"
-              ? "Already being made"
-              : refused.code === "CONCURRENCY_EXCEEDED"
-                ? "Too many running at once"
-                : refused.code === "QUOTA_EXCEEDED"
-                  ? "Not enough allowance left"
-                  : refused.code === "STORAGE_EXCEEDED"
-                    ? "Not enough storage left"
-                    : refused.code === "RATE_LIMITED"
-                      ? "Daily limit reached"
-                      : "Could not start"}
+            {REFUSAL_TITLES[refused.code] ?? "Could not start"}
           </AlertTitle>
           <AlertDescription className="space-y-1.5">
             <p>{refused.message}</p>
@@ -315,6 +306,27 @@ export const GeneratePanel = ({
       ) : null}
     </div>
   );
+};
+
+/**
+ * What each refusal is called, where the server's code is the key.
+ *
+ * A lookup rather than the six-deep ternary chain this replaced, which read as
+ * though each condition were the complement of the one before. The fallback is
+ * deliberate and unchanged: a code this does not know is "Could not start",
+ * because the message beneath it comes from the server and says the real thing.
+ *
+ * `GENERATION_DISABLED` is new here, and it is the reason the chain was worth
+ * touching: without an entry a deliberate pause rendered as "Could not start",
+ * which reads as a fault in the product rather than a decision somebody made.
+ */
+const REFUSAL_TITLES: Partial<Record<ApiErrorCode, string>> = {
+  DUPLICATE_IN_FLIGHT: "Already being made",
+  CONCURRENCY_EXCEEDED: "Too many running at once",
+  QUOTA_EXCEEDED: "Not enough allowance left",
+  STORAGE_EXCEEDED: "Not enough storage left",
+  RATE_LIMITED: "Daily limit reached",
+  GENERATION_DISABLED: "Generating is paused",
 };
 
 /**
