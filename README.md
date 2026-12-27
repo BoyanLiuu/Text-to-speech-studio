@@ -122,22 +122,31 @@ with AWS Polly.
 
 Run from the repository root.
 
-| Command           | What it does                                        |
-| ----------------- | --------------------------------------------------- |
-| `pnpm dev`        | Mock mode, port 3043                                |
-| `pnpm dev:real`   | Real mode, port 3044                                |
-| `pnpm worker`     | The generation worker (macOS only)                  |
-| `pnpm db:migrate` | Apply migrations                                    |
-| `pnpm db:seed`    | Seed the mock identities                            |
-| `pnpm test`       | Vitest, no database needed                          |
-| `pnpm verify:db`  | The checks that need the database                   |
-| `pnpm test:e2e`   | Playwright, against a production build in mock mode |
-| `pnpm check`      | typecheck, lint, format, test, build                |
+| Command              | What it does                                         |
+| -------------------- | ---------------------------------------------------- |
+| `pnpm dev`           | Mock mode, port 3043                                 |
+| `pnpm dev:real`      | Real mode, port 3044                                 |
+| `pnpm worker`        | The generation worker (macOS only)                   |
+| `pnpm db:migrate`    | Apply migrations                                     |
+| `pnpm db:seed`       | Seed the mock identities                             |
+| `pnpm test`          | Vitest, no database needed                           |
+| `pnpm verify:db`     | The checks that need the database                    |
+| `pnpm test:e2e`      | Playwright, against a production build in mock mode  |
+| `pnpm test:e2e:real` | One journey against a real build, database and `say` |
+| `pnpm check`         | typecheck, lint, format, test, build                 |
 
-**Do not run `pnpm verify:db` while the worker is running.** The worker claims
-pending stages globally, so it takes the stages the checks create and both sides
-fail for reasons that look unrelated. `verify:db` refuses to start if it detects
-one, and tells you to `pkill -f scripts/worker.ts`.
+**Do not run `pnpm verify:db` or `pnpm test:e2e:real` while the worker is
+running.** The worker claims pending stages globally, so it takes the stages they
+create and both sides fail for reasons that look unrelated. Both refuse to start
+if they detect one, and tell you to `pkill -f scripts/worker.ts`.
+
+`pnpm test:e2e:real` is the only suite that drives a real browser against the
+real backend — a production build with no mock compiled in, the shared database,
+and macOS `say` doing the synthesis. It needs the same four environment variables
+as `pnpm dev:real`, takes about forty seconds, and creates and deletes one
+document called `E2E journey <timestamp>`. It is not part of `pnpm check`: a mock
+build and a real build are different artefacts, so the two Playwright suites
+cannot run at once.
 
 ## The mock API is a security boundary, not a convenience
 

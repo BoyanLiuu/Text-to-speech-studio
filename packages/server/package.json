@@ -18,6 +18,8 @@
     "migrate": "prisma migrate dev",
     "migrate:deploy": "prisma migrate deploy",
     "worker": "node --experimental-strip-types scripts/worker.ts",
+    "drain:e2e": "E2E_DRAIN=enabled node --experimental-strip-types scripts/drain-for-e2e.ts",
+    "check:no-worker": "node --experimental-strip-types scripts/check-no-worker.ts",
     "verify:db": "vitest run --config vitest.database.config.ts",
     "seed": "node --experimental-strip-types --env-file-if-exists=../../.env scripts/seed-identities.ts"
   },
