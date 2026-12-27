@@ -154,6 +154,32 @@ therefore ships no mock API, no identities, and no mock sign-in.
 `apps/web/src/mocks/enabled.ts` has the full reasoning, including why this is not
 keyed off `NODE_ENV`.
 
+## Infrastructure
+
+Three stacks, synthesised and asserted, **never deployed**:
+`ReadalongStudio-Storage` (the private asset bucket), `-Processing` (the
+generation queue and its dead-letter queue) and `-Iam` (one policy document per
+component). Lambda, SNS and EventBridge arrive at M09 with handlers that exist.
+
+```bash
+pnpm cdk:synth -c webOrigin=https://your-domain.example
+```
+
+`webOrigin` has **no default**, and synth refuses without it. A placeholder
+origin in a template somebody approves is a wrong value that reads as a
+considered one.
+
+Resources carry `readalong-studio` as a prefix so one AWS account can hold
+several projects, and the same name as a `Project` tag — naming splits resources
+in a console, only tags split a bill. The asset bucket deliberately has **no
+name**: CloudFormation generates one from the stack name, which supplies the
+prefix and global uniqueness without an account id and without a lookup.
+
+`test/offline.test.ts` proves synth contacts nothing: it runs the real CLI with
+every AWS variable stripped and `HOME` pointed at an empty directory, then
+asserts that **`cdk.context.json` was not written** — CDK writes that file to
+cache environment lookups, so its absence is the evidence.
+
 ## Kill switches
 
 Two rows-level switches stop the product committing anything, without a deploy:
@@ -208,8 +234,11 @@ packages/server/     Prisma, repositories, the worker, storage and signing
   scripts/           the worker entry point and the *.check.ts database suites
 ```
 
-`infrastructure/cdk` arrives at M07 as synth-only templates. The workspace globs
-already cover it.
+```text
+infrastructure/cdk/  CloudFormation templates. Synth only — nothing is deployed.
+  lib/               one file per stack, plus naming
+  test/              template assertions, and proof that synth touches no account
+```
 
 Two rules hold the package boundary: the browser imports `shared` only, and
 `shared` never imports anything above it. `packages/server` may import `shared`,

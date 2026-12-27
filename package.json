@@ -18,6 +18,7 @@
     "verify:db": "pnpm --filter @readalong/server verify:db && pnpm --filter @readalong/web verify:db",
     "db:migrate": "pnpm --filter @readalong/server migrate:deploy",
     "db:seed": "pnpm --filter @readalong/server seed",
+    "cdk:synth": "pnpm --filter @readalong/cdk synth",
     "check": "pnpm typecheck && pnpm lint && pnpm format:check && pnpm test && pnpm build",
     "postinstall": "pnpm --filter @readalong/server generate"
   },

@@ -1,0 +1,11 @@
+{
+  "app": "node --experimental-strip-types bin/app.ts",
+  "watch": { "exclude": ["**/*.test.ts", "test/**"] },
+  "context": {
+    "@aws-cdk/core:bootstrapQualifierFromContext": "readalong",
+    "aws-cdk:enableDiffNoFail": "true",
+
+    "//defaultCrossStackReferences": "Set explicitly rather than defaulted, because the default emits a warning on every synth and a warning nobody can act on is one that trains people to ignore the next. `strong` keeps the producer-protecting behaviour: an export another stack imports cannot be removed out from under it. The migration to `both` belongs with a deploy, and nothing is deployed.",
+    "@aws-cdk/core:defaultCrossStackReferences": "strong"
+  }
+}

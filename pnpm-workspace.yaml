@@ -1,10 +1,13 @@
 packages:
   - apps/*
   - packages/*
+  - infrastructure/*
 
-# `apps/worker` (M06), `packages/server` (M05) and `infrastructure/cdk` (M09)
-# are not created yet. These globs already cover the first two, so adding them
-# is a `mkdir`, not a config change. See ARCHITECTURE.md §6 for the full layout.
+# The worker turned out not to need a package of its own — it is a script in
+# `packages/server`, which already holds the repositories and the storage it
+# drives. `infrastructure/cdk` arrives at M07 as synth-only templates, earlier
+# than ARCHITECTURE.md §6 expected, because Gate 2 reviews a template and a
+# template has to exist to be reviewed.
 
 # Packages allowed to run install scripts. pnpm blocks them by default, and
 # Prisma cannot download its query engine without this — `pnpm add prisma`

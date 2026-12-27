@@ -16,3 +16,7 @@ pnpm-lock.yaml
 # the first Prisma release that formats differently would break `pnpm check` on
 # a file nobody wrote and nobody can fix.
 packages/server/src/generated/
+
+# Synthesised CloudFormation. Generated on every `cdk synth`, never edited,
+# and gitignored — Prettier needs telling separately from git.
+infrastructure/cdk/cdk.out/

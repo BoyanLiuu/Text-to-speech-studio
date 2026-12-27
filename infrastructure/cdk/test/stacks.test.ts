@@ -1,0 +1,271 @@
+import { App, Tags } from "aws-cdk-lib";
+import { Match, Template } from "aws-cdk-lib/assertions";
+import { beforeAll, describe, expect, it } from "vitest";
+import { IamStack } from "../lib/iam-stack.ts";
+import { PROJECT, projectTags, stackName } from "../lib/naming.ts";
+import { ProcessingStack } from "../lib/processing-stack.ts";
+import { StorageStack } from "../lib/storage-stack.ts";
+
+/**
+ * What the templates must say, asserted where it can be checked.
+ *
+ * Gate 2 approves a synthesised template rather than a dry run against an
+ * account — nothing will have proved CloudFormation *accepts* these until M09 —
+ * so the assertions carry more weight than usual. They are written against the
+ * properties the design states in prose, because a template is the only place
+ * "no public access" is a fact rather than an intention.
+ *
+ * The most important one is **negative**: the web runtime may not call Polly. An
+ * absent grant has nothing to read in a policy, so it is asserted explicitly
+ * over the whole document — adding `polly:*` there later fails here.
+ */
+
+let storage: Template;
+let processing: Template;
+let iam: Template;
+
+beforeAll(() => {
+  const app = new App();
+  const storageStack = new StorageStack(app, stackName("Storage"), {
+    webOrigin: "https://readalong.test",
+  });
+  const processingStack = new ProcessingStack(app, stackName("Processing"), {});
+  const iamStack = new IamStack(app, stackName("Iam"), {
+    assets: storageStack.assets,
+    generation: processingStack.generation,
+  });
+  for (const [key, value] of Object.entries(projectTags("test"))) {
+    Tags.of(app).add(key, value);
+  }
+
+  storage = Template.fromStack(storageStack);
+  processing = Template.fromStack(processingStack);
+  iam = Template.fromStack(iamStack);
+});
+
+describe("the asset bucket", () => {
+  it("is private, encrypted and HTTPS-only", () => {
+    // §4: "No public access, SSE-S3, HTTPS". Three separate properties, and the
+    // first is four booleans rather than one — a bucket with three of them set
+    // is public.
+    storage.hasResourceProperties("AWS::S3::Bucket", {
+      PublicAccessBlockConfiguration: {
+        BlockPublicAcls: true,
+        BlockPublicPolicy: true,
+        IgnorePublicAcls: true,
+        RestrictPublicBuckets: true,
+      },
+      BucketEncryption: {
+        ServerSideEncryptionConfiguration: [
+          { ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } },
+        ],
+      },
+      OwnershipControls: {
+        Rules: [{ ObjectOwnership: "BucketOwnerEnforced" }],
+      },
+    });
+
+    // `enforceSSL` is a bucket *policy*, not a bucket property — it denies
+    // requests where `aws:SecureTransport` is false. Asserted separately because
+    // looking only at the bucket would miss it entirely.
+    storage.hasResourceProperties("AWS::S3::BucketPolicy", {
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Effect: "Deny",
+            Condition: { Bool: { "aws:SecureTransport": "false" } },
+          }),
+        ]),
+      }),
+    });
+  });
+
+  it("has no name of its own, so CloudFormation generates a prefixed one", () => {
+    // S3 names are globally unique and the usual fix is to append the account
+    // id — forbidden to hardcode, impossible to look up offline. CloudFormation
+    // generates `{stackName}-{logicalId}-{random}`, so the stack name carries
+    // the project prefix and uniqueness comes free.
+    const buckets = storage.findResources("AWS::S3::Bucket");
+    for (const bucket of Object.values(buckets)) {
+      expect(bucket.Properties?.BucketName).toBeUndefined();
+    }
+  });
+
+  it("survives the stack being destroyed", () => {
+    // RETAIN, deliberately: these objects are the product, and the database's
+    // quota accounting would describe bytes that no longer existed.
+    storage.hasResource("AWS::S3::Bucket", { DeletionPolicy: "Retain" });
+  });
+
+  it("is not versioned", () => {
+    // Tempting as a safety net and wrong: an asset is immutable once written, so
+    // there are no versions to keep — and a delete leaving a delete marker would
+    // hold bytes the storage quota has just been told are released.
+    const buckets = storage.findResources("AWS::S3::Bucket");
+    for (const bucket of Object.values(buckets)) {
+      expect(bucket.Properties?.VersioningConfiguration).toBeUndefined();
+    }
+  });
+
+  it("allows only reads from the browser, and not from anywhere", () => {
+    // §10 asks for "restricted CORS". A bucket answering `*` is one whose signed
+    // URLs can be read from wherever they leak to.
+    storage.hasResourceProperties("AWS::S3::Bucket", {
+      CorsConfiguration: {
+        CorsRules: [
+          Match.objectLike({
+            AllowedMethods: ["GET", "HEAD"],
+            AllowedOrigins: ["https://readalong.test"],
+          }),
+        ],
+      },
+    });
+  });
+});
+
+describe("the generation queue", () => {
+  it("is named for the project", () => {
+    // Queue names are unique per account and region, not globally, so unlike the
+    // bucket there is no uniqueness problem and a readable name is worth having.
+    processing.hasResourceProperties("AWS::SQS::Queue", {
+      QueueName: `${PROJECT}-generation`,
+    });
+    processing.hasResourceProperties("AWS::SQS::Queue", {
+      QueueName: `${PROJECT}-generation-dlq`,
+    });
+  });
+
+  it("stops after three attempts, into a dead-letter queue", () => {
+    // §5 forbids "elaborate retry schedules", and the reason is sharper than
+    // tidiness: every redelivery of a generation message is a chance to pay a
+    // provider again for work that may already be done.
+    processing.hasResourceProperties("AWS::SQS::Queue", {
+      QueueName: `${PROJECT}-generation`,
+      RedrivePolicy: Match.objectLike({ maxReceiveCount: 3 }),
+    });
+  });
+
+  it("keeps dead letters for the maximum fourteen days", () => {
+    // A message here needs investigation, and the investigation may not happen
+    // the same week.
+    processing.hasResourceProperties("AWS::SQS::Queue", {
+      QueueName: `${PROJECT}-generation-dlq`,
+      MessageRetentionPeriod: 1_209_600,
+    });
+  });
+
+  it("encrypts both queues", () => {
+    const queues = processing.findResources("AWS::SQS::Queue");
+    expect(Object.keys(queues)).toHaveLength(2);
+    for (const queue of Object.values(queues)) {
+      expect(queue.Properties?.SqsManagedSseEnabled).toBe(true);
+    }
+  });
+});
+
+describe("permissions", () => {
+  /** Every action any statement of a policy grants, flattened. */
+  const actionsOf = (policyName: string): string[] => {
+    const policies = iam.findResources("AWS::IAM::ManagedPolicy");
+    const found = Object.values(policies).find(
+      (policy) => policy.Properties?.ManagedPolicyName === policyName,
+    );
+    expect(found, `no policy named ${policyName}`).toBeDefined();
+
+    const statements = (found?.Properties?.PolicyDocument?.Statement ?? []) as {
+      Action?: string | string[];
+    }[];
+    return statements.flatMap((statement) =>
+      typeof statement.Action === "string"
+        ? [statement.Action]
+        : (statement.Action ?? []),
+    );
+  };
+
+  it("gives the web runtime NO Polly permission of any kind", () => {
+    /**
+     * The assertion that protects the bill, and the reason these are asserted at
+     * all.
+     *
+     * §10: the web runtime "sends SQS and signs authorized reads, **no Polly**".
+     * An absent grant is invisible when reading a policy for what it allows, so
+     * it is checked over the whole document rather than left to a reviewer to
+     * notice is missing.
+     */
+    const actions = actionsOf(`${PROJECT}-web-runtime`);
+
+    expect(actions.some((action) => action.startsWith("polly:"))).toBe(false);
+    // And it still does what it is for, so this cannot pass by the policy being
+    // empty.
+    expect(actions).toContain("sqs:SendMessage");
+    expect(actions).toContain("s3:GetObject");
+  });
+
+  it("gives the web runtime no way to write or delete objects", () => {
+    // It never stores anything. The worker does, server-side, with its own
+    // credentials.
+    const actions = actionsOf(`${PROJECT}-web-runtime`);
+    expect(actions).not.toContain("s3:PutObject");
+    expect(actions).not.toContain("s3:DeleteObject");
+  });
+
+  it("lets only the generation policy start synthesis", () => {
+    // The one principal allowed to spend money.
+    expect(actionsOf(`${PROJECT}-generation`)).toContain(
+      "polly:StartSpeechSynthesisTask",
+    );
+
+    for (const other of ["web-runtime", "reconciliation", "maintenance"]) {
+      expect(
+        actionsOf(`${PROJECT}-${other}`),
+        `${other} must not start synthesis`,
+      ).not.toContain("polly:StartSpeechSynthesisTask");
+    }
+  });
+
+  it("lets reconciliation read task status but never start one", () => {
+    // §3 forbids a "blind repeat" of an ambiguous attempt, and a principal that
+    // cannot start a task cannot repeat one.
+    const actions = actionsOf(`${PROJECT}-reconciliation`);
+    expect(actions).toContain("polly:GetSpeechSynthesisTask");
+    expect(actions).not.toContain("polly:SynthesizeSpeech");
+  });
+
+  it("gives maintenance no synthesis at all", () => {
+    // A scheduled job that can spend money unattended is the worst shape a cost
+    // bug can take.
+    const actions = actionsOf(`${PROJECT}-maintenance`);
+    expect(actions.some((action) => action.startsWith("polly:"))).toBe(false);
+  });
+
+  it("confines generation's writes to the incoming prefix", () => {
+    // §4 keys incoming objects by job/stage/attempt precisely so an unvalidated
+    // asset cannot be written where a validated one lives.
+    iam.hasResourceProperties("AWS::IAM::ManagedPolicy", {
+      ManagedPolicyName: `${PROJECT}-generation`,
+      PolicyDocument: Match.objectLike({
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "s3:PutObject",
+            Resource: Match.objectLike({
+              "Fn::Join": Match.arrayWith([
+                Match.arrayWith([Match.stringLikeRegexp("/incoming/\\*")]),
+              ]),
+            }),
+          }),
+        ]),
+      }),
+    });
+  });
+});
+
+describe("tagging", () => {
+  it("tags every taggable resource with the project", () => {
+    // Naming splits resources in a console; only tags split a bill. Asserted on
+    // the queues because S3 bucket tags render differently and the point is that
+    // the app-level tag reaches resources at all.
+    processing.hasResourceProperties("AWS::SQS::Queue", {
+      Tags: Match.arrayWith([{ Key: "Project", Value: PROJECT }]),
+    });
+  });
+});

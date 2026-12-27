@@ -1,0 +1,21 @@
+{
+  "name": "@readalong/cdk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint lib test bin",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "synth": "cdk synth --all --quiet"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "aws-cdk": "^2.1037.0",
+    "aws-cdk-lib": "^2.230.0",
+    "constructs": "^10.4.2",
+    "eslint": "^9.39.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
