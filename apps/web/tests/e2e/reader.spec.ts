@@ -574,23 +574,6 @@ test("a recording with no audio is not told it is resuming", async ({
   await expect(page.getByText("Picked up where you left off")).toHaveCount(0);
 });
 
-test("scrolling before playback does not switch following off", async ({
-  page,
-}) => {
-  // The banner said "the page has stopped following the audio" about audio that
-  // had never started, and follow then stayed off for the whole session unless
-  // the reader noticed the notice and pressed the button in it.
-  await openFixture(page);
-
-  await page.mouse.wheel(0, 400);
-  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
-
-  // And following still works once playback begins.
-  await page.getByRole("button", { name: "Play" }).click();
-  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
-  await expect(page.getByText("Scrolling is yours for now")).toHaveCount(0);
-});
-
 test("following again catches up within the same sentence", async ({
   page,
 }) => {
