@@ -165,18 +165,28 @@ keyed off `NODE_ENV`.
 
 ## Infrastructure
 
-Three stacks, synthesised and asserted, **never deployed**:
+Four stacks, synthesised and asserted, **never deployed**:
 `ReadalongStudio-Storage` (the private asset bucket), `-Processing` (the
-generation queue and its dead-letter queue) and `-Iam` (one policy document per
-component). Lambda, SNS and EventBridge arrive at M09 with handlers that exist.
+generation queue and its dead-letter queue), `-Iam` (one policy document per
+component) and `-Cost` (a $10 monthly budget, a one-cent zero-spend tripwire and
+a cost anomaly monitor). Lambda, SNS and EventBridge arrive at M09 with handlers
+that exist.
 
 ```bash
-pnpm cdk:synth -c webOrigin=https://your-domain.example
+pnpm cdk:synth   -c webOrigin=https://your-domain.example   -c alertEmail=you@example.com
 ```
 
-`webOrigin` has **no default**, and synth refuses without it. A placeholder
-origin in a template somebody approves is a wrong value that reads as a
-considered one.
+Neither has **a default**, and synth refuses without both. A placeholder origin
+or address in a template somebody approves is a wrong value that reads as a
+considered one — and this repository is public, so an address baked in here
+would be published.
+
+`-Cost` belongs to the account rather than to the application, and **deploys to
+`us-east-1`**: Budgets and Cost Explorer are global services. It is also the
+stack that can do the least — Budgets evaluates about three times a day over cost
+data that lags up to a day, so a runaway can spend for twenty-four hours before
+the email lands. The kill switches below are the brake; `RUNBOOK.md` is the
+procedure.
 
 Resources carry `readalong-studio` as a prefix so one AWS account can hold
 several projects, and the same name as a `Project` tag — naming splits resources
@@ -197,6 +207,10 @@ Two rows-level switches stop the product committing anything, without a deploy:
 UPDATE text_to_speech_studio.runtime_controls
    SET generation_enabled = FALSE WHERE id = 'singleton';
 ```
+
+`RUNBOOK.md` is the operational version of this — what to do when a cost alert
+arrives, in the order urgency demands. It has not been run against a real account
+and says so.
 
 `generation_enabled` is checked at admission and again immediately before the
 provider call; `delivery_enabled` is checked when an asset URL is issued. **Reads

@@ -57,7 +57,7 @@ const withoutAws = (): NodeJS.ProcessEnv => {
 };
 
 describe("synthesising offline", () => {
-  it("produces all three templates with no AWS environment at all", async () => {
+  it("produces all four templates with no AWS environment at all", async () => {
     const context = join(here, "cdk.context.json");
     // Removed first, so a file left by an earlier run cannot make this pass.
     rmSync(context, { force: true });
@@ -75,6 +75,9 @@ describe("synthesising offline", () => {
         // asserting against the placeholder this removed.
         "-c",
         "webOrigin=https://readalong.test",
+        // Likewise: public repository, so the address is never a literal.
+        "-c",
+        "alertEmail=alerts@readalong.test",
       ],
       { cwd: here, env: withoutAws() },
     );
@@ -83,6 +86,7 @@ describe("synthesising offline", () => {
       name.endsWith(".template.json"),
     );
     expect(templates.sort()).toEqual([
+      "ReadalongStudio-Cost.template.json",
       "ReadalongStudio-Iam.template.json",
       "ReadalongStudio-Processing.template.json",
       "ReadalongStudio-Storage.template.json",

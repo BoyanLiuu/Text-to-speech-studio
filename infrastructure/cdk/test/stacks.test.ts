@@ -1,6 +1,7 @@
 import { App, Tags } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { beforeAll, describe, expect, it } from "vitest";
+import { CostStack } from "../lib/cost-stack.ts";
 import { IamStack } from "../lib/iam-stack.ts";
 import { PROJECT, projectTags, stackName } from "../lib/naming.ts";
 import { ProcessingStack } from "../lib/processing-stack.ts";
@@ -23,6 +24,7 @@ import { StorageStack } from "../lib/storage-stack.ts";
 let storage: Template;
 let processing: Template;
 let iam: Template;
+let cost: Template;
 
 beforeAll(() => {
   const app = new App();
@@ -34,6 +36,9 @@ beforeAll(() => {
     assets: storageStack.assets,
     generation: processingStack.generation,
   });
+  const costStack = new CostStack(app, stackName("Cost"), {
+    alertEmail: "alerts@readalong.test",
+  });
   for (const [key, value] of Object.entries(projectTags("test"))) {
     Tags.of(app).add(key, value);
   }
@@ -41,6 +46,7 @@ beforeAll(() => {
   storage = Template.fromStack(storageStack);
   processing = Template.fromStack(processingStack);
   iam = Template.fromStack(iamStack);
+  cost = Template.fromStack(costStack);
 });
 
 describe("the asset bucket", () => {
@@ -266,6 +272,120 @@ describe("tagging", () => {
     // the app-level tag reaches resources at all.
     processing.hasResourceProperties("AWS::SQS::Queue", {
       Tags: Match.arrayWith([{ Key: "Project", Value: PROJECT }]),
+    });
+  });
+});
+
+describe("CostStack", () => {
+  /**
+   * Two budgets, and the difference between them is the point.
+   *
+   * The tripwire asks whether the account has been charged *at all*; the monthly
+   * budget asks how much of the expected month is gone. Asserting both limits
+   * guards the mistake of collapsing them into one — a 1% threshold on $10 is ten
+   * cents, a hundred times the tripwire, and lowering the budget to catch the
+   * first cent would alert on every deliberate synthesis.
+   */
+  it("sets a $10 ceiling and a one-cent tripwire", () => {
+    cost.resourceCountIs("AWS::Budgets::Budget", 2);
+
+    cost.hasResourceProperties("AWS::Budgets::Budget", {
+      Budget: {
+        BudgetName: `${PROJECT}-monthly-budget`,
+        BudgetType: "COST",
+        TimeUnit: "MONTHLY",
+        BudgetLimit: { Amount: 10, Unit: "USD" },
+      },
+    });
+
+    cost.hasResourceProperties("AWS::Budgets::Budget", {
+      Budget: {
+        BudgetName: `${PROJECT}-zero-spend-tripwire`,
+        BudgetLimit: { Amount: 0.01, Unit: "USD" },
+      },
+    });
+  });
+
+  /**
+   * The forecast is the only notification that can arrive before the money is
+   * spent — the three actuals all report something that already happened. A
+   * budget with actuals alone is asserted here as insufficient, because that is
+   * the version somebody writes when trimming.
+   */
+  it("warns ahead of the ceiling, not only at it", () => {
+    cost.hasResourceProperties("AWS::Budgets::Budget", {
+      Budget: { BudgetName: `${PROJECT}-monthly-budget` },
+      NotificationsWithSubscribers: Match.arrayWith([
+        Match.objectLike({
+          Notification: {
+            NotificationType: "FORECASTED",
+            ComparisonOperator: "GREATER_THAN",
+            Threshold: 100,
+            ThresholdType: "PERCENTAGE",
+          },
+        }),
+      ]),
+    });
+
+    for (const threshold of [50, 80, 100]) {
+      cost.hasResourceProperties("AWS::Budgets::Budget", {
+        Budget: { BudgetName: `${PROJECT}-monthly-budget` },
+        NotificationsWithSubscribers: Match.arrayWith([
+          Match.objectLike({
+            Notification: { NotificationType: "ACTUAL", Threshold: threshold },
+          }),
+        ]),
+      });
+    }
+  });
+
+  /**
+   * Absolute impact, not percentage.
+   *
+   * An account whose baseline is pennies makes percentages meaningless: a normal
+   * two-cent day doubling is a 100% anomaly and nothing at all. This asserts the
+   * dimension key rather than only that a threshold exists, because
+   * `..._PERCENTAGE` would satisfy the looser check and be useless here.
+   */
+  it("alerts on dollars of anomaly impact", () => {
+    cost.hasResourceProperties("AWS::CE::AnomalyMonitor", {
+      MonitorType: "DIMENSIONAL",
+      MonitorDimension: "SERVICE",
+    });
+
+    cost.hasResourceProperties("AWS::CE::AnomalySubscription", {
+      Frequency: "DAILY",
+      ThresholdExpression: Match.stringLikeRegexp(
+        "ANOMALY_TOTAL_IMPACT_ABSOLUTE",
+      ),
+    });
+  });
+
+  /**
+   * The deprecated field stays absent.
+   *
+   * `Threshold` and `ThresholdExpression` are mutually exclusive and the scalar
+   * is deprecated. Asserted negatively because "we used the current field" is
+   * invisible when reading a template for what it contains.
+   */
+  it("does not use the deprecated scalar threshold", () => {
+    const subscriptions = cost.findResources("AWS::CE::AnomalySubscription");
+    for (const subscription of Object.values(subscriptions)) {
+      expect(subscription.Properties).not.toHaveProperty("Threshold");
+    }
+  });
+
+  /**
+   * No SNS topic, which F003 decided deliberately: Budgets and anomaly
+   * subscriptions email directly, and a topic would be a resource to manage and
+   * a subscription to confirm for nothing. Asserted so that "simplify this with
+   * a topic" has to argue with a test.
+   */
+  it("notifies by email with no topic in between", () => {
+    cost.resourceCountIs("AWS::SNS::Topic", 0);
+
+    cost.hasResourceProperties("AWS::CE::AnomalySubscription", {
+      Subscribers: [{ Type: "EMAIL", Address: "alerts@readalong.test" }],
     });
   });
 });

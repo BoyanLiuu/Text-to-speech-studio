@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { App, Tags } from "aws-cdk-lib";
+import { CostStack } from "../lib/cost-stack.ts";
 import { IamStack } from "../lib/iam-stack.ts";
 import { projectTags, requiredContext, stackName } from "../lib/naming.ts";
 import { ProcessingStack } from "../lib/processing-stack.ts";
@@ -54,6 +55,22 @@ new IamStack(app, stackName("Iam"), {
   description: "Per-component permissions. The web runtime has no Polly.",
   assets: storage.assets,
   generation: processing.generation,
+});
+
+/**
+ * The cost alerts (F003), which belong to the account rather than to the app.
+ *
+ * Deployed to `us-east-1`: Budgets and Cost Explorer are global services. The
+ * region is given at deploy time rather than pinned here, because pinning `env`
+ * is what makes synth contact AWS.
+ */
+new CostStack(app, stackName("Cost"), {
+  description: "Budget, zero-spend tripwire and cost anomaly alerts.",
+  alertEmail: requiredContext(
+    app.node,
+    "alertEmail",
+    "the address budget and anomaly alerts are sent to",
+  ),
 });
 
 // Applied to the app, so every resource in every stack carries them. Naming
