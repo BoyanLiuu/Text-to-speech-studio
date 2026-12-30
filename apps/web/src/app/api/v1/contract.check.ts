@@ -317,6 +317,32 @@ const CASES: readonly Case[] = [
     schema: documentSummarySchema,
   },
   {
+    // features/editor/document-text-editor.tsx — apiPatch(documentSummarySchema).
+    // The same route and the same schema as above, listed separately because it
+    // is a different *field*: `text` runs the body through `admitDraft` and
+    // recomputes the hash, where `favorite` writes one column. A response shape
+    // that held for the cheap field is no evidence about this one.
+    //
+    // **The disposable document, not the main one.** Written against
+    // `fixture.documentId` first, which broke `POST /generations` further down:
+    // that case expects 200, a cache hit, and a cache hit means the document's
+    // text still hashes to the snapshot its recording was made from. Changing
+    // the text made it 202. The coupling was already there and this found it —
+    // the fix is to edit the document the destructive cases own.
+    name: "PATCH /documents/:id (text)",
+    call: (identity) =>
+      documentPatch(
+        send(
+          "PATCH",
+          `/api/v1/documents/${fixture.disposableDocumentId}`,
+          { text: "Replacement words for the contract check." },
+          identity,
+        ),
+        params(fixture.disposableDocumentId),
+      ),
+    schema: documentSummarySchema,
+  },
+  {
     // features/voice/catalog-query.ts — apiGet(voiceCatalogSchema)
     name: "GET /voices",
     call: (identity) =>

@@ -102,6 +102,13 @@ export const updateDocument = async (input: {
   documentId: string;
   title?: string;
   favorite?: boolean;
+  /**
+   * New text, already normalized and validated, with its server-computed hash
+   * and count. All three or none — a hash written without its text, or a text
+   * written without its count, is a document that disagrees with itself, and
+   * `compatibility` is derived from exactly that hash.
+   */
+  text?: { canonicalText: string; hash: string; codePointCount: number };
 }): Promise<boolean> => {
   // `updateMany` rather than `update`: it takes a full `where`, so the owner
   // filter is part of the write instead of a check performed before it. `update`
@@ -113,6 +120,13 @@ export const updateDocument = async (input: {
     data: {
       ...(input.title === undefined ? {} : titleWrite(input.title)),
       ...(input.favorite === undefined ? {} : { favorite: input.favorite }),
+      ...(input.text === undefined
+        ? {}
+        : {
+            currentText: input.text.canonicalText,
+            currentTextHash: input.text.hash,
+            codePointCount: input.text.codePointCount,
+          }),
     },
   });
   return count > 0;

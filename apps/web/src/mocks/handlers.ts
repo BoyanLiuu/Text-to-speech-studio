@@ -45,6 +45,7 @@ import {
   describeIssue,
   admitDraft,
   describeProblem,
+  textProblemsOf,
   titleProblemsOf,
   hashCanonicalText,
   normalizeText,
@@ -665,9 +666,35 @@ export const handlers = [
       title = validation.ok ? validation.title : existing.title;
     }
 
+    /**
+     * Editing the text, through the same `admitDraft` the real route runs.
+     *
+     * No snapshot is touched — that is the whole of D011. The recordings keep
+     * the text they were made from, and the detail handler next door derives
+     * their `compatibility` by comparing hashes, so they become OUTDATED on
+     * their own as soon as this is stored.
+     */
+    let codePointCount = existing.codePointCount;
+    if (parsed.data.text !== undefined) {
+      const admitted = await admitDraft("Placeholder title", parsed.data.text);
+      if (!admitted.ok) {
+        const textProblems = textProblemsOf(admitted.problems ?? []);
+        return errorResponse(
+          admitted.code,
+          textProblems.length > 0
+            ? textProblems.map(describeProblem).join(" ")
+            : admitted.message,
+          textProblems.length > 0 ? { problems: textProblems } : undefined,
+        );
+      }
+      writeText(auth.userId, existing.id, admitted.canonicalText);
+      codePointCount = admitted.codePointCount;
+    }
+
     const updated = {
       ...existing,
       title,
+      codePointCount,
       favorite: parsed.data.favorite ?? existing.favorite,
       updatedAt: new Date().toISOString(),
     };

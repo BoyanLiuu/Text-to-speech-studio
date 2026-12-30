@@ -176,6 +176,20 @@ export const titleProblemsOf = (
 ): DraftProblem[] =>
   problems.filter((problem) => problem.code.startsWith("TITLE_"));
 
+/**
+ * The mirror of the above: a *text's* problems, for a request carrying no title.
+ *
+ * Editing a document's text validates the same way a rename does, with the
+ * stand-in on the other side — a placeholder title, whose problems are then not
+ * this request's to report. Writing it as its own function rather than inlining
+ * `startsWith("TEXT_")` for the one caller, because that is precisely the small
+ * rule in two places the comment above was written about.
+ */
+export const textProblemsOf = (
+  problems: readonly DraftProblem[],
+): DraftProblem[] =>
+  problems.filter((problem) => problem.code.startsWith("TEXT_"));
+
 /** Message for one problem. Here so the server and the editor word it alike. */
 export const describeProblem = (problem: DraftProblem): string => {
   switch (problem.code) {

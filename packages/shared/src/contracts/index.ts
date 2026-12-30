@@ -525,6 +525,20 @@ export const updateDocumentRequestSchema = z
   .object({
     title: z.string().max(4096).optional(),
     favorite: z.boolean().optional(),
+    /**
+     * The document's text, replaced wholesale.
+     *
+     * Unbounded here, like `createDocumentRequestSchema`'s: the real ceilings
+     * are code points and UTF-8 bytes after normalization, which Zod cannot
+     * express, so `admitDraft` enforces them. The route checks
+     * `content-length` first so an oversized body is refused before it is read.
+     *
+     * **No snapshot is written by an edit.** A snapshot is the text a recording
+     * was made from; changing `currentText` leaves every existing one untouched
+     * and simply makes the recordings derived-outdated. That is D011, and it is
+     * why this field can exist at all.
+     */
+    text: z.string().optional(),
   })
   // `strict`, or Zod strips unknown keys and the handler's "unrecognised
   // fields" rejection is unreachable — a client sending `codePointCount` got a

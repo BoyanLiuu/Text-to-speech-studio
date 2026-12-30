@@ -428,3 +428,69 @@ test("another owner's document is not found, not forbidden", async ({
   ).toBeVisible();
   await expect(page.getByText(/No such document/)).toBeVisible();
 });
+
+test("editing the text keeps the recordings it no longer matches", async ({
+  page,
+}) => {
+  /**
+   * The edit journey, from the only place a user can reach it.
+   *
+   * Until this slice `/documents/:id/edit` was an M02 placeholder, so neither
+   * the edit nor the outdated-recording design it produces was reachable by any
+   * user, and nothing above the database tested either.
+   *
+   * ### What this does NOT assert, and why it cannot
+   *
+   * That every recording ends up badged "Made from older text". The real backend
+   * derives `compatibility` by comparing the version's snapshot hash with the
+   * document's current text hash, so an edit outdates every recording; the mock
+   * **stores** it, and `alignCurrentSnapshotHashes` rewrites any CURRENT
+   * version's snapshot hash to the current text hash on every read. So in mock
+   * mode a recording seeded as current stays current no matter what the text
+   * does — the fixture needs that to display sensibly, and the cost is that this
+   * one behaviour cannot be shown here.
+   *
+   * It is asserted in `tests/real/journey.spec.ts`, against a derived
+   * `compatibility` and a real hash comparison. What stays here is everything
+   * the mock can honestly show: that the edit lands, and that it removes
+   * nothing.
+   */
+  await openMeditations(page);
+
+  const recordings = await page
+    .getByRole("button", { name: /^Delete the .* recording$/ })
+    .count();
+  expect(recordings).toBeGreaterThan(0);
+
+  await page.getByRole("link", { name: "Edit text" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Edit text", level: 1 }),
+  ).toBeVisible();
+
+  const replacement = "Completely different words, written by the test.";
+  await page.getByLabel("Text").fill(replacement);
+  await page.getByRole("button", { name: "Save text" }).click();
+
+  // Back on the document, with every recording still there and still listed —
+  // an edit removes nothing, which is the half of D011 a user can see.
+  await expect(page.getByRole("tab", { name: /Recordings/ })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /^Delete the .* recording$/ }),
+  ).toHaveCount(recordings);
+
+  // And the new text is what the document now says.
+  await page.getByRole("tab", { name: "Text" }).click();
+  await expect(page.getByText(replacement)).toBeVisible();
+});
+
+test("the editor refuses text the server would refuse", async ({ page }) => {
+  // Validated by the same `validateDraft` both sides run, so the button cannot
+  // offer a save the server will reject. Emptying the text is the cheapest
+  // problem to reach and the one a reader hits by accident.
+  await openMeditations(page);
+  await page.getByRole("link", { name: "Edit text" }).click();
+
+  await page.getByLabel("Text").fill("   ");
+  await expect(page.getByText("Add some text to read.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save text" })).toBeDisabled();
+});

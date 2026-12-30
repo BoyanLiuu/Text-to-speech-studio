@@ -191,6 +191,109 @@ describe("updateDocument", () => {
       expect(row.title).toBe("Not Yours");
     });
   });
+
+  /**
+   * D011, as the only assertion that can actually prove it.
+   *
+   * A recording's word timings are byte offsets into the exact text it was made
+   * from, so an edit that mutated the snapshot would silently misalign every
+   * highlight in it — the failure mode with no symptom. The database refuses
+   * that with a trigger (`database.check.ts` proves the refusal); what this
+   * proves is the other half: that the edit path does not even try, and that the
+   * recording becomes *derived-outdated* instead.
+   *
+   * The hash comparison is the derivation. `compatibility` is not stored, so
+   * "outdated" means exactly "snapshot hash ≠ current text hash" — which is why
+   * the assertion is on the two hashes rather than on a column.
+   */
+  it("replaces the text and its hash, leaving the snapshot untouched", async () => {
+    const before = await draft(
+      "Edited Document",
+      "The words it was made from.",
+    );
+    const created = await createDocument({
+      ownerId,
+      title: before.title,
+      canonicalText: before.canonicalText,
+      hash: before.hash,
+      codePointCount: before.codePointCount,
+    });
+
+    try {
+      const snapshot = await prisma.contentSnapshot.create({
+        data: {
+          documentId: created.id,
+          text: before.canonicalText,
+          hash: before.hash,
+          normalizationVersion: before.normalizationVersion,
+          codePointCount: before.codePointCount,
+          byteCount: before.utf8ByteCount,
+        },
+      });
+      const version = await prisma.audioVersion.create({
+        data: {
+          documentId: created.id,
+          snapshotId: snapshot.id,
+          capability: "FULL",
+          voiceId: "Joanna",
+          languageCode: "en-US",
+          sizeBytes: 1_000,
+        },
+      });
+
+      const after = await draft(
+        "Edited Document",
+        "Completely different words.",
+      );
+      expect(
+        await updateDocument({
+          ownerId,
+          documentId: created.id,
+          text: {
+            canonicalText: after.canonicalText,
+            hash: after.hash,
+            codePointCount: after.codePointCount,
+          },
+        }),
+      ).toBe(true);
+
+      const row = await prisma.document.findUniqueOrThrow({
+        where: { id: created.id },
+      });
+      expect(row.currentText).toBe(after.canonicalText);
+      expect(row.currentTextHash).toBe(after.hash);
+      // Written together or not at all: a count left at the old value is what
+      // the library row and the editor's readout both display.
+      expect(row.codePointCount).toBe(after.codePointCount);
+
+      // The snapshot is byte-for-byte what it was, and the recording still
+      // points at it.
+      const keptSnapshot = await prisma.contentSnapshot.findUniqueOrThrow({
+        where: { id: snapshot.id },
+      });
+      expect(keptSnapshot.text).toBe(before.canonicalText);
+      expect(keptSnapshot.hash).toBe(before.hash);
+
+      const keptVersion = await prisma.audioVersion.findUniqueOrThrow({
+        where: { id: version.id },
+      });
+      expect(keptVersion.snapshotId).toBe(snapshot.id);
+
+      // And the consequence a reader sees: the hashes now differ, which is the
+      // whole of `compatibility: "OUTDATED"`.
+      expect(keptSnapshot.hash).not.toBe(row.currentTextHash);
+
+      // No second snapshot. An edit that materialised one would be claiming a
+      // recording exists for text nothing has spoken.
+      expect(
+        await prisma.contentSnapshot.count({
+          where: { documentId: created.id },
+        }),
+      ).toBe(1);
+    } finally {
+      await prisma.document.deleteMany({ where: { id: created.id } });
+    }
+  });
 });
 
 describe("removeAudioVersion", () => {

@@ -20,7 +20,7 @@ const run = promisify(execFile);
  * file as CommonJS and that package is ESM, so a child process is the only way to
  * reach it — and one guard shelled out to beats two copies of `pgrep` that drift.
  */
-export default async () => {
+const refuseIfWorkerIsRunning = async () => {
   try {
     await run("pnpm", ["--filter", "@readalong/server", "check:no-worker"], {
       cwd: "../..",
@@ -36,3 +36,5 @@ export default async () => {
     throw new Error(stderr);
   }
 };
+
+export default refuseIfWorkerIsRunning;

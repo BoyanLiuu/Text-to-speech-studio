@@ -175,6 +175,32 @@ test("a document can be written, generated, read and deleted", async ({
   // the strongest single statement that the bundle was usable.
   await expect(page.getByText(/could not be/i)).toHaveCount(0);
 
+  /**
+   * ---- editing the text outdates the recording, and keeps it ----------------
+   *
+   * D011's visible half, and the real backend is the only place it can be
+   * asserted: `compatibility` is derived by comparing this recording's snapshot
+   * hash with the document's current text hash, so an edit makes it OUTDATED
+   * with nothing written to the version at all. The mock stores that field and
+   * realigns it on every read, so the mock suite cannot show this — see the note
+   * in `document.spec.ts`.
+   *
+   * No regeneration, so this costs no synthesis.
+   */
+  await page.goto("/library");
+  await page.getByRole("link", { name: title }).click();
+  await page.getByRole("link", { name: "Edit text" }).click();
+  await page
+    .getByLabel("Text")
+    .fill("Entirely different words, so the hashes cannot match.");
+  await page.getByRole("button", { name: "Save text" }).click();
+
+  await expect(page.getByRole("tab", { name: /Recordings/ })).toBeVisible();
+  await expect(page.getByText("Made from older text")).toBeVisible();
+  // Still playable: outdated is not broken, and the reader says which text it is
+  // reading rather than refusing.
+  await expect(page.getByRole("link", { name: "Listen" })).toBeVisible();
+
   // ---- deletion, which is a DELETE and so needed the header too -------------
   //
   // Also this suite's cleanup. Doing it through the UI rather than in a hook

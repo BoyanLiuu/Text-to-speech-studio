@@ -4,8 +4,11 @@ import {
   documentSummarySchema,
   updateDocumentRequestSchema,
 } from "@readalong/shared/contracts";
+import { TEXT } from "@readalong/shared/limits";
 import {
+  admitDraft,
   describeProblem,
+  textProblemsOf,
   titleProblemsOf,
   validateDraft,
 } from "@readalong/shared/text";
@@ -20,7 +23,15 @@ import {
 } from "@readalong/server/repositories";
 
 /**
- * Renaming and removing one document.
+ * Reading, editing and removing one document.
+ *
+ * `PATCH` carries three independent fields — title, favourite and text — and
+ * editing the text is the one with consequences beyond the row. It replaces
+ * `currentText` and its hash and **writes no snapshot**, so every recording
+ * keeps the text it was made from and simply becomes derived-outdated. That is
+ * D011: the snapshots are immutable and the database enforces it with a trigger,
+ * which is what makes an edit a safe operation rather than one that silently
+ * misaligns every word timing in the document.
  *
  * `GET` was absent until slice 4 brought the jobs table: `documentDetailSchema`
  * requires `activity: jobSummarySchema[]`, and answering with an empty array
@@ -70,6 +81,25 @@ export const GET = authorized<Context>(async (user, _request, context) => {
 export const PATCH = authorized<Context>(async (user, request, context) => {
   const { id } = await context.params;
 
+  /**
+   * Refuse an oversize body before decoding it.
+   *
+   * The same guard `POST /documents` carries, and for the same reason now that
+   * this route accepts `text`: App Router handlers have no default body limit,
+   * the field is unbounded in the schema, and `request.json()` allocates the
+   * whole decoded string before anything can reject it. `content-length` is a
+   * hint rather than a guarantee, so `admitDraft` still enforces the real
+   * ceiling — this makes the common case cheap, that one makes every case
+   * correct.
+   */
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declared) && declared > TEXT.maxRawFileBytes) {
+    return apiError(
+      "PAYLOAD_TOO_LARGE",
+      `This text is over the ${(TEXT.maxRawFileBytes / 1024 / 1024).toFixed(0)} MB upload limit.`,
+    );
+  }
+
   let payload: unknown;
   try {
     payload = await request.json();
@@ -115,11 +145,47 @@ export const PATCH = authorized<Context>(async (user, request, context) => {
     title = validation.title;
   }
 
+  /**
+   * The text as it will be stored, with the server's own hash.
+   *
+   * The mirror of the title branch above, stand-in and all: `admitDraft` needs
+   * both fields, so a text-only edit hands it a placeholder title and then
+   * considers only the text's problems. Running the *same* function as `POST`
+   * is the point — an edit that the create path would have refused must not
+   * succeed here, or the two ways into a document disagree about what is valid.
+   *
+   * The hash is recomputed from the canonical text and never read from the body
+   * (FEATURE_ARCHITECTURE §2). It is also what `compatibility` is derived from,
+   * so a wrong one here would silently mark every recording outdated — or worse,
+   * current.
+   */
+  let text:
+    { canonicalText: string; hash: string; codePointCount: number } | undefined;
+  if (parsed.data.text !== undefined) {
+    const admitted = await admitDraft("Placeholder title", parsed.data.text);
+    const problems = admitted.ok ? [] : textProblemsOf(admitted.problems ?? []);
+    if (!admitted.ok) {
+      return apiError(
+        admitted.code,
+        problems.length > 0
+          ? problems.map(describeProblem).join(" ")
+          : admitted.message,
+        problems.length > 0 ? { problems } : undefined,
+      );
+    }
+    text = {
+      canonicalText: admitted.canonicalText,
+      hash: admitted.hash,
+      codePointCount: admitted.codePointCount,
+    };
+  }
+
   const updated = await updateDocument({
     ownerId: user.id,
     documentId: id,
     title,
     favorite: parsed.data.favorite,
+    text,
   });
 
   // NOT_FOUND rather than 403 when the document belongs to somebody else.
