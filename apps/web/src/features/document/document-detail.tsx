@@ -80,6 +80,10 @@ export const DocumentDetail = ({ documentId }: { documentId: string }) => {
         ? POLLING.activeJobsIntervalMs
         : false;
     },
+    // Same reason as the jobs screen: polling pauses on a hidden tab, and the
+    // global 30-second `staleTime` suppressed the focus refetch that would have
+    // caught up on return. See `jobs-view.tsx`.
+    staleTime: 0,
   });
 
   const patch = useMutation({

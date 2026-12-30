@@ -68,6 +68,21 @@ export const JobsView = () => {
       const active = data.items.some((job) => isRunningJobStatus(job.status));
       return active ? POLLING.activeJobsIntervalMs : false;
     },
+    /**
+     * Refetch the moment this tab is looked at again.
+     *
+     * The global `staleTime` is 30 seconds and `refetchOnWindowFocus` only
+     * refetches a **stale** query — so with polling paused on a hidden tab, a job
+     * that finished while you were elsewhere was still shown as running when you
+     * came back, and stayed that way until the resumed five-second interval
+     * fired. The page says "this page updates itself"; this is what makes
+     * returning to it honest.
+     *
+     * Zero rather than a small number: there is no such thing as a usefully
+     * fresh list of running jobs, and the interval above is what bounds the
+     * request rate while the tab is open.
+     */
+    staleTime: 0,
   });
 
   const retry = useMutation({

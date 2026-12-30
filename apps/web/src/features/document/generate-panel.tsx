@@ -22,6 +22,7 @@ import { voiceCatalogQuery } from "@/features/voice/catalog-query";
 import { JobRow } from "@/features/home/job-row";
 import { VoicePanel } from "@/features/voice/voice-panel";
 import { ApiRequestError, apiPost } from "@/lib/api-client";
+import { MOCK_API_ENABLED } from "@/mocks/enabled";
 
 /**
  * Starting a generation from a document's page.
@@ -194,9 +195,22 @@ export const GeneratePanel = ({
         <h2 className="text-sm font-semibold">
           {inFlight ? "Being made now" : "Generate a recording"}
         </h2>
-        <Badge variant="outline" className="font-mono text-[10px]">
-          MOCK
-        </Badge>
+        {/*
+          Only when the mock is actually answering.
+
+          It was unconditional, so a real build badged its own real generation
+          `MOCK` — against a real backend, a real worker and real `say`. A label
+          that is wrong about which system you are looking at is worse than no
+          label, because the whole point of it is to tell you that.
+
+          `MOCK_API_ENABLED` reads a `NEXT_PUBLIC_` variable inlined at build
+          time, so this disappears from the bundle rather than being hidden in it.
+        */}
+        {MOCK_API_ENABLED ? (
+          <Badge variant="outline" className="font-mono text-[10px]">
+            MOCK
+          </Badge>
+        ) : null}
       </div>
 
       {inFlight ? (
