@@ -36,8 +36,23 @@ export type IdentityResult =
   | { readonly ok: true; readonly user: User }
   | {
       readonly ok: false;
-      readonly code: "UNAUTHENTICATED" | "NOT_ALLOWED";
+      readonly code: "UNAUTHENTICATED";
       readonly message: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code: "NOT_ALLOWED";
+      readonly message: string;
+      /**
+       * Carried even though the request is refused, because we know exactly who
+       * this is — they are signed in, just not admitted (D009).
+       *
+       * `/api/v1/session` needs it: without it the route answered `null`, the
+       * browser showed a sign-in screen, and Clerk showed the same person
+       * signed in. A loop with no way out, and `WorkspaceGate` already had the
+       * screen for this state with nothing able to reach it.
+       */
+      readonly user: User;
     };
 
 /**
@@ -64,18 +79,38 @@ export const resolveIdentity = async (
 ): Promise<IdentityResult> => {
   if (clerkUserId === null) return NO_SESSION;
 
-  const user = await prisma.user.findUnique({ where: { clerkUserId } });
-
-  // Unauthenticated, not "not allowed": a Clerk account can exist without an
-  // account here — signing up with Google creates the former, not the latter —
-  // so there is nothing yet to allow.
-  if (user === null) return NO_SESSION;
+  /**
+   * Created on first sight, denied, in one statement.
+   *
+   * Signing up with Google creates a Clerk account, not an account here — and
+   * before this, an unknown subject was refused forever with nothing recording
+   * that they had tried. They saw a refusal with no way forward and left no
+   * trace to allowlist.
+   *
+   * `upsert` rather than find-then-create: `clerkUserId` is unique, so two
+   * parallel requests from a new account race, and the loser of a
+   * find-then-create gets a constraint violation on a read path. The upsert is
+   * one atomic statement and `update: {}` makes the second one a no-op rather
+   * than a write that could undo a hand-made allowlist entry.
+   *
+   * **`allowlisted` is not set here.** The column defaults to FALSE, which is the
+   * direction this has to fail in — admitting is a deliberate act, and the
+   * schema's own note says a row created by any future code path must be denied
+   * until something deliberately allows it. Naming the field here, even as
+   * `false`, would put the decision in two places.
+   */
+  const user = await prisma.user.upsert({
+    where: { clerkUserId },
+    update: {},
+    create: { clerkUserId },
+  });
 
   if (!user.allowlisted) {
     return {
       ok: false,
       code: "NOT_ALLOWED",
       message: "This account is not on the allowlist.",
+      user,
     };
   }
 

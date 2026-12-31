@@ -22,31 +22,38 @@ export const GET = async (): Promise<Response> => {
   // in it — see the note above.
   const identity = await resolveIdentity(await clerkSubject());
 
-  // `apiOk` for both answers, so the `no-store` header is set in one place
-  // rather than written out per branch. §8 wants private responses unstorable,
-  // and a session is as private as this product gets.
-  if (!identity.ok) return apiOk(sessionSchema.nullable(), null);
+  /**
+   * `null` only when nobody is signed in.
+   *
+   * A refused **allowlist** answer is a session, and reporting it as `null` was a
+   * loop: the browser showed a sign-in screen to somebody Clerk had already
+   * signed in, and pressing sign-in returned them to the same screen.
+   * `WorkspaceGate` has had the screen for this state — "the user is who they
+   * say, and is not admitted" — since phase 1, reachable only through the mock
+   * until now.
+   *
+   * `apiOk` for every answer, so the `no-store` header is set in one place
+   * rather than written out per branch. §8 wants private responses unstorable,
+   * and a session is as private as this product gets.
+   */
+  if (!identity.ok && identity.code === "UNAUTHENTICATED") {
+    return apiOk(sessionSchema.nullable(), null);
+  }
 
   const { user } = identity;
   return apiOk(sessionSchema.nullable(), {
     userId: user.mockIdentity ?? user.id,
     displayName: user.displayName ?? user.mockIdentity ?? user.id,
-    /**
-     * A placeholder that is visibly a placeholder.
-     *
-     * `email` is `z.email()` in the contract, so the obvious `?? ""` fails the
-     * parse — and a parse failure here is an unhandled throw, which Next answers
-     * with a 500 HTML page, which the client reports as `ApiContractError`
-     * pointing at the reader. Exactly the failure the voices route carries a
-     * note about, written by the same hand an hour earlier.
-     *
-     * `.invalid` is reserved by RFC 2606 for precisely this: it can never be a
-     * real address, so nothing will try to send to it, and it reads as "unset"
-     * rather than as data. Today the seed always supplies an email and this
-     * never fires; at M09 a Clerk account without one would.
-     */
-    email: user.email ?? `${user.mockIdentity ?? user.id}@mock.invalid`,
+    email: user.email,
     allowlisted: user.allowlisted,
-    mock: true,
+    /**
+     * Derived, not hardcoded.
+     *
+     * It was `true` unconditionally, which was honest while every account came
+     * from the seed and is a lie now: a Clerk account is not a mock one, and a
+     * UI that labels a real session mock is the same defect as the generate
+     * panel's `MOCK` badge on a real build.
+     */
+    mock: user.mockIdentity !== null,
   });
 };

@@ -65,12 +65,62 @@ describe("resolveIdentity", () => {
     expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
   });
 
-  it("refuses a subject with no row", async () => {
-    // A Clerk account can exist without an account here — signing up with
-    // Google creates the former, not the latter. Unauthenticated rather than
-    // not-allowed, because there is nothing yet to allow.
-    const result = await resolveIdentity("user_clerk_nobody");
-    expect(result).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
+  it("creates a row for an unknown subject, and refuses it", async () => {
+    /**
+     * The two halves together, because either alone is wrong.
+     *
+     * Creating and admitting would let anybody with a Google account in.
+     * Refusing without creating is what shipped first: the person saw a refusal
+     * with no way forward and left no trace to allowlist, so there was nothing
+     * to act on.
+     */
+    const unknown = "user_clerk_check_unknown";
+    try {
+      const result = await resolveIdentity(unknown);
+      expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+
+      const row = await prisma.user.findUnique({
+        where: { clerkUserId: unknown },
+      });
+      expect(row, "the row should exist now").not.toBeNull();
+      // The column's default, never written here — admitting is a deliberate
+      // act and the decision lives in one place.
+      expect(row?.allowlisted).toBe(false);
+    } finally {
+      await prisma.user.deleteMany({ where: { clerkUserId: unknown } });
+    }
+  });
+
+  it("creates it once, however many requests arrive together", async () => {
+    // `clerkUserId` is unique, so a find-then-create loses a race with a
+    // constraint violation on a read path. Ten at once is the cheapest way to
+    // show the upsert does not.
+    const unknown = "user_clerk_check_racing";
+    try {
+      const results = await Promise.all(
+        Array.from({ length: 10 }, () => resolveIdentity(unknown)),
+      );
+      for (const result of results) {
+        expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+      }
+      expect(await prisma.user.count({ where: { clerkUserId: unknown } })).toBe(
+        1,
+      );
+    } finally {
+      await prisma.user.deleteMany({ where: { clerkUserId: unknown } });
+    }
+  });
+
+  it("does not undo an allowlist entry on a later request", async () => {
+    // `update: {}` is what makes the upsert a no-op for an existing row. An
+    // `update` that rewrote any field would be a read path quietly overwriting
+    // the one column a human sets by hand.
+    const result = await resolveIdentity(allowed);
+    expect(result.ok).toBe(true);
+    const row = await prisma.user.findUnique({
+      where: { clerkUserId: allowed },
+    });
+    expect(row?.allowlisted).toBe(true);
   });
 
   it("refuses when nobody is signed in", async () => {

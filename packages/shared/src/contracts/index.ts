@@ -81,7 +81,18 @@ export type PaginationQuery = z.infer<typeof paginationQuerySchema>;
 export const sessionSchema = z.object({
   userId: z.string(),
   displayName: z.string(),
-  email: z.email(),
+  /**
+   * Nullable, because a Clerk account need not have one and the server must not
+   * invent it.
+   *
+   * It was `z.email()`, which forced the session route to fabricate
+   * `<id>@mock.invalid` for a row with no address — written when every account
+   * came from the seed and the fallback "never fired". It fires on every new
+   * sign-up now, and it fires on the access-denied screen specifically, whose
+   * entire job is telling somebody *which* account was refused. A made-up
+   * address there is worse than none.
+   */
+  email: z.email().nullable(),
   allowlisted: z.boolean(),
   /** True only in phase 1 and local development. Forbidden in production. */
   mock: z.boolean(),

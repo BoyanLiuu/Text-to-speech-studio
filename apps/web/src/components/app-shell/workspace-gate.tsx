@@ -101,10 +101,22 @@ export const WorkspaceGate = ({ children }: { children: ReactNode }) => {
           Access denied
         </h1>
         <p className="text-muted-foreground text-sm">
-          You are signed in as{" "}
-          <span className="font-medium">{session.email}</span>, but that account
-          is not on the allowlist. Signing in again will not change this — the
-          allowlist is held on the server.
+          {/* The address when there is one, because naming the refused account
+              is the point of this screen — somebody has to know which one to ask
+              about, or which to switch away from. A row created on first sight
+              has no address until something copies it across from Clerk, and an
+              invented one would be worse than this sentence. */}
+          {session.email === null ? (
+            <>This account is not on the allowlist.</>
+          ) : (
+            <>
+              You are signed in as{" "}
+              <span className="font-medium">{session.email}</span>, but that
+              account is not on the allowlist.
+            </>
+          )}{" "}
+          Signing in again will not change this — the allowlist is held on the
+          server.
         </p>
         <Button size="sm" variant="outline" asChild>
           <Link href="/demo">Browse the demos instead</Link>
