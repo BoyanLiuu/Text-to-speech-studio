@@ -24,7 +24,7 @@ import { MOCK_API_ENABLED } from "@/mocks/enabled";
  * The question this gate answers is "is the service worker serving yet", which
  * only has meaning while the service worker IS the API. Since M05 there are real
  * route handlers, so a build without `NEXT_PUBLIC_MOCK_API` has a backend —
- * `MOCK_IDENTITY=enabled pnpm dev:real` talks to Postgres and a worker.
+ * `pnpm dev:real` talks to Postgres and a worker.
  *
  * Leaving the gate in that path made the entire private surface — home, library,
  * every document, the jobs list, usage and the reader — render "This build has

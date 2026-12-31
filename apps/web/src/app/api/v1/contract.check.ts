@@ -18,8 +18,7 @@ import {
   voiceCatalogSchema,
   type JobSummary,
 } from "@readalong/shared/contracts";
-import { MOCK_IDENTITY_HEADER } from "@readalong/shared/domain";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GET as audioVersionReader } from "./audio-versions/[id]/reader/route";
 import { DELETE as audioVersionDelete } from "./audio-versions/[id]/route";
 import {
@@ -104,22 +103,58 @@ const LANGUAGE = "en-US";
 /** Next's second argument for a dynamic segment. */
 const params = (id: string) => ({ params: Promise.resolve({ id }) });
 
-const headers = { [MOCK_IDENTITY_HEADER]: OWNER };
+/**
+ * Who the next request is from, read by the mocked `clerkSubject`.
+ *
+ * Identity used to travel on an `x-mock-identity` header, so a request *was* its
+ * own identity and these builders only had to set a field. Clerk's subject
+ * arrives through `auth()` instead, which is module state from a route's point of
+ * view — so it is module state here too, set by the builders and read by the
+ * mock below.
+ *
+ * Mocking `clerkSubject` rather than `auth()` is deliberate: it is one small
+ * module with one job, so the thing being stubbed is "who is signed in" and not
+ * Clerk's entire server surface.
+ */
+let subject: string | null = null;
 
-const get = (url: string, identity = true) =>
-  new Request(`http://localhost${url}`, {
-    headers: identity ? headers : {},
-  });
+vi.mock("@/lib/http/clerk-subject", () => ({
+  clerkSubject: () => Promise.resolve(subject),
+}));
 
-const send = (method: string, url: string, body?: unknown, identity = true) =>
-  new Request(`http://localhost${url}`, {
+/**
+ * `identity` is three things, which is two more than a boolean.
+ *
+ * `true` is the owner, `false` is nobody, and a string is that subject — the
+ * stranger cases need the third. Written as statements rather than the nested
+ * ternary it started as: `a === false ? null : a === true ? OWNER : a` is correct
+ * and takes a second read to confirm, which is the wrong trade in the file whose
+ * job is to be obviously right about who is calling.
+ */
+const subjectFor = (identity: boolean | string): string | null => {
+  if (identity === false) return null;
+  if (identity === true) return OWNER;
+  return identity;
+};
+
+const get = (url: string, identity: boolean | string = true) => {
+  subject = subjectFor(identity);
+  return new Request(`http://localhost${url}`);
+};
+
+const send = (
+  method: string,
+  url: string,
+  body?: unknown,
+  identity: boolean | string = true,
+) => {
+  subject = subjectFor(identity);
+  return new Request(`http://localhost${url}`, {
     method,
-    headers: {
-      "content-type": "application/json",
-      ...(identity ? headers : {}),
-    },
+    headers: { "content-type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
+};
 
 type Fixture = {
   documentId: string;
@@ -143,17 +178,17 @@ const makeDocument = async (title: string, text: string) => {
 
 beforeAll(async () => {
   await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   // Allowlisted, which is the whole point of them: a stranger refused at the
   // allowlist gate would answer 403 without a query ever running, and prove
   // nothing about the owner filter the ownership tests are aimed at.
   await prisma.user.upsert({
-    where: { mockIdentity: STRANGER },
+    where: { clerkUserId: STRANGER },
     update: { allowlisted: true },
-    create: { mockIdentity: STRANGER, allowlisted: true },
+    create: { clerkUserId: STRANGER, allowlisted: true },
   });
 
   const documentId = await makeDocument(
@@ -214,7 +249,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, STRANGER] } },
+    where: { clerkUserId: { in: [OWNER, STRANGER] } },
   });
   await prisma.$disconnect();
 });
@@ -246,9 +281,14 @@ const CASES: readonly Case[] = [
   {
     // hooks/use-session.ts — apiGetNullable(sessionSchema)
     name: "GET /session",
-    // Not wrapped in `authorized`, and so a one-argument handler: "nobody is
-    // signed in" is a successful answer here rather than a refusal.
-    call: (identity) => session(get("/api/v1/session", identity)),
+    // Not wrapped in `authorized`, and takes no arguments at all now: it reads
+    // the subject and nothing from the request, because "nobody is signed in" is
+    // a successful answer here rather than a refusal. `get` is still called for
+    // its side effect — it is what sets the subject.
+    call: (identity) => {
+      get("/api/v1/session", identity);
+      return session();
+    },
     schema: sessionSchema,
     publicToAnonymous: true,
   },
@@ -524,10 +564,11 @@ describe("every route refuses a caller with no session", () => {
  * alternative is reading the pass as proof of something stronger than it is.
  */
 describe("a signed-in stranger reaches none of it", () => {
-  const asStranger = (url: string) =>
-    new Request(`http://localhost${url}`, {
-      headers: { [MOCK_IDENTITY_HEADER]: STRANGER },
-    });
+  // The subject is set, not sent: see the note on `subject` above.
+  const asStranger = (url: string) => {
+    subject = STRANGER;
+    return new Request(`http://localhost${url}`);
+  };
 
   it("cannot read the document", async () => {
     const response = await documentDetail(
@@ -547,14 +588,12 @@ describe("a signed-in stranger reaches none of it", () => {
 
   it("cannot retry the job", async () => {
     const response = await jobRetry(
-      new Request(`http://localhost/api/v1/jobs/${fixture.job.id}/retry`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          [MOCK_IDENTITY_HEADER]: STRANGER,
-        },
-        body: JSON.stringify({ stage: "AUDIO" }),
-      }),
+      send(
+        "POST",
+        `/api/v1/jobs/${fixture.job.id}/retry`,
+        { stage: "AUDIO" },
+        STRANGER,
+      ),
       params(fixture.job.id),
     );
     expect(response.status).toBe(404);

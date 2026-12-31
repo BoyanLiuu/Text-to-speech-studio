@@ -198,20 +198,6 @@ export const LEDGER_EVENT_KINDS = [
 export type LedgerEventKind = (typeof LEDGER_EVENT_KINDS)[number];
 
 /**
- * The header carrying a mock identity until Clerk arrives at M09.
- *
- * In `shared` because both halves need the same string and neither can import
- * the other: the browser cannot pull in `@readalong/server` without dragging
- * Prisma and `pg` into its bundle. A literal on each side is the same drift this
- * file already removes for the error maps below — rename it on one side and
- * every request silently becomes a 401.
- *
- * The header is only ever *honoured* when the server's own `MOCK_IDENTITY` flag
- * is set. Naming it here grants nothing.
- */
-export const MOCK_IDENTITY_HEADER = "x-mock-identity";
-
-/**
  * Error codes the UI branches on. The HTTP status alone is not enough: 409 is
  * both an idempotency conflict and a quota rejection, and those need different
  * screens. ARCHITECTURE.md §8.

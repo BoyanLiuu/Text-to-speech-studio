@@ -6,12 +6,10 @@ import { defineConfig } from "vitest/config";
 // config does and for the same reason — see `src/database/env.ts` there.
 config({ path: new URL("../../.env", import.meta.url) });
 
-/**
- * `authorized` reads `x-mock-identity` only when this is set, and fails closed
- * otherwise. Set here rather than in `.env` so that the only way to reach the
- * header path is to run these checks deliberately.
- */
-process.env.MOCK_IDENTITY = "enabled";
+// No identity flag here any more. These checks mock `@/lib/http/clerk-subject`
+// per file, so "who is signed in" is a stub in the test rather than a
+// server-side switch that had to be set for the suite to pass — and the switch
+// it replaced could be set anywhere, which was the problem with it.
 
 /**
  * The checks that call real route handlers against the shared Supabase project.

@@ -14,7 +14,7 @@
     "test:e2e:real": "playwright test --config playwright.real.config.ts",
     "msw:init": "msw init public --no-save",
     "verify:db": "vitest run --config vitest.database.config.mts",
-    "dev:real": "NEXT_TELEMETRY_DISABLED=1 MOCK_IDENTITY=enabled next dev -H localhost -p 3044"
+    "dev:real": "NEXT_TELEMETRY_DISABLED=1 next dev -H localhost -p 3044"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.15.3",

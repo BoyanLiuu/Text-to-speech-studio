@@ -42,10 +42,7 @@ export const authorized =
     ) => Promise<Response>,
   ) =>
   async (request: Request, context: Context): Promise<Response> => {
-    const identity = await resolveIdentity(
-      request.headers,
-      await clerkSubject(),
-    );
+    const identity = await resolveIdentity(await clerkSubject());
     if (!identity.ok) return apiError(identity.code, identity.message);
     return handler(identity.user, request, context);
   };

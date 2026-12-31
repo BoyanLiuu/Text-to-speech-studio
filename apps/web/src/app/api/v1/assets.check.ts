@@ -1,8 +1,19 @@
 import { prisma } from "@readalong/server/database";
 import { filesystemAssetStore, signAssetUrl } from "@readalong/server/storage";
-import { MOCK_IDENTITY_HEADER } from "@readalong/shared/domain";
 import { admitDraft } from "@readalong/shared/text";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+/**
+ * Every request in this file is the owner's.
+ *
+ * The reader-bundle route is wrapped in `authorized`, so it needs a subject —
+ * and unlike `contract.check.ts` nothing here varies it, because the asset route
+ * these tests are actually about authenticates by **signed URL** and takes no
+ * session at all. One constant mock is the honest shape.
+ */
+vi.mock("@/lib/http/clerk-subject", () => ({
+  clerkSubject: () => Promise.resolve(OWNER),
+}));
 import { readerBundleSchema } from "@readalong/shared/contracts";
 import { GET as assetRoute } from "./audio-versions/[id]/assets/[file]/route";
 import { GET as readerRoute } from "./audio-versions/[id]/reader/route";
@@ -75,12 +86,12 @@ beforeAll(async () => {
   // longer answers — ownership is now settled at issuance, by the reader route —
   // and a fixture nothing uses is one more thing to keep true.
   await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   const owner = await prisma.user.findUniqueOrThrow({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
   });
   ownerId = owner.id;
 
@@ -137,7 +148,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await filesystemAssetStore.remove(storageKey);
   await prisma.user.deleteMany({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
   });
   await prisma.$disconnect();
 });
@@ -278,7 +289,6 @@ describe("serving an asset", () => {
         await readerRoute(
           new Request(
             `http://localhost/api/v1/audio-versions/${versionId}/reader`,
-            { headers: { [MOCK_IDENTITY_HEADER]: OWNER } },
           ),
           { params: Promise.resolve({ id: versionId }) },
         )
@@ -340,7 +350,6 @@ describe("serving an asset", () => {
       const response = await readerRoute(
         new Request(
           `http://localhost/api/v1/audio-versions/${versionId}/reader`,
-          { headers: { [MOCK_IDENTITY_HEADER]: OWNER } },
         ),
         { params: Promise.resolve({ id: versionId }) },
       );

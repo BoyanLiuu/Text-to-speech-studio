@@ -80,10 +80,6 @@ export default defineConfig({
     timeout: 180_000,
     env: {
       NEXT_TELEMETRY_DISABLED: "1",
-      // Server-side and read per request, so it belongs here rather than at
-      // build time. It is what makes the mock identity header honoured — the
-      // stand-in for Clerk until M09.
-      MOCK_IDENTITY: "enabled",
     },
   },
 });
