@@ -7,6 +7,10 @@
  * lives here, so a handler is a few lines of wiring and not a place where
  * authorization decisions get re-made.
  */
-export { authorized } from "./authorized.ts";
+// `authorized` is NOT here. It needs Clerk's `auth()`, and importing
+// `@clerk/nextjs/server` into this package would put React's client context on
+// the worker's import path and in every node-environment test. It lives in
+// `apps/web/src/lib/http/authorized.ts`, which calls `resolveIdentity` with the
+// subject it resolves.
 export { apiError, apiOk } from "./responses.ts";
 export { parseRange, type RangeRequest } from "./range.ts";

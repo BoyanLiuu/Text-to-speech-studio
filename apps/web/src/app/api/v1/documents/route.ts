@@ -6,7 +6,8 @@ import {
 } from "@readalong/shared/contracts";
 import { TEXT } from "@readalong/shared/limits";
 import { admitDraft } from "@readalong/shared/text";
-import { apiError, apiOk, authorized } from "@readalong/server/http";
+import { apiError, apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import { createDocument, queryLibrary } from "@readalong/server/repositories";
 
 /**

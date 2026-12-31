@@ -17,6 +17,7 @@
     "dev:real": "NEXT_TELEMETRY_DISABLED=1 MOCK_IDENTITY=enabled next dev -H localhost -p 3044"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.15.3",
     "@readalong/server": "workspace:*",
     "@readalong/shared": "workspace:*",
     "@tanstack/react-query": "^5.108.7",

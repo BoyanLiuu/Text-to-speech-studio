@@ -2,7 +2,8 @@ import {
   jobListSchema,
   paginationQuerySchema,
 } from "@readalong/shared/contracts";
-import { apiError, apiOk, authorized } from "@readalong/server/http";
+import { apiError, apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import { listJobs } from "@readalong/server/repositories";
 
 /**

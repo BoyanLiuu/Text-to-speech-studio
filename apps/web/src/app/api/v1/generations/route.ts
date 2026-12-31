@@ -12,7 +12,8 @@ import {
   findVoice,
   judgeEstimate,
 } from "@readalong/shared/voices";
-import { apiError, authorized } from "@readalong/server/http";
+import { apiError } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import {
   admitGeneration,
   findJobSummary,

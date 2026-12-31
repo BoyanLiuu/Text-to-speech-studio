@@ -1,6 +1,7 @@
 import { sessionSchema } from "@readalong/shared/contracts";
 import { resolveIdentity } from "@readalong/server/identity";
 import { apiOk } from "@readalong/server/http";
+import { clerkSubject } from "@/lib/http/clerk-subject";
 
 /**
  * Who, if anyone, is signed in.
@@ -17,7 +18,9 @@ import { apiOk } from "@readalong/server/http";
  * not earned. The allowlist denial surfaces on the routes that do the work.
  */
 export const GET = async (request: Request): Promise<Response> => {
-  const identity = await resolveIdentity(request.headers);
+  // Resolved here rather than by `authorized`, because this route is not wrapped
+  // in it — see the note above.
+  const identity = await resolveIdentity(request.headers, await clerkSubject());
 
   // `apiOk` for both answers, so the `no-store` header is set in one place
   // rather than written out per branch. §8 wants private responses unstorable,

@@ -9,7 +9,8 @@ import {
 } from "@readalong/shared/text";
 import { TEXT } from "@readalong/shared/limits";
 import { describeEstimate, findVoice } from "@readalong/shared/voices";
-import { apiError, apiOk, authorized } from "@readalong/server/http";
+import { apiError, apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import { reportBudget } from "@readalong/server/repositories";
 
 /**

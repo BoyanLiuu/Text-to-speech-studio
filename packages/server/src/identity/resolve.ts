@@ -1,15 +1,30 @@
 import type { User } from "../generated/prisma/client.ts";
+
+/**
+ * Re-exported so the web app's `authorized` wrapper can name what a handler
+ * receives without reaching into the generated client. The generated path is an
+ * implementation detail of this package; the account a request belongs to is its
+ * interface.
+ */
+export type { User };
 import { MOCK_IDENTITY_HEADER } from "@readalong/shared/domain";
 import { prisma } from "../database/index.ts";
 
 /**
- * Who a request belongs to, before Clerk exists.
+ * Who a request belongs to.
  *
- * Clerk arrives at M09. Until then the only thing a request can say about its
- * caller is a header, and **a route that believes a client-supplied identity
- * header is an impersonation endpoint** — exactly the mock sign-in problem
- * ("hands a session to whoever clicks a button") moved to the server, where
- * there is no service worker to make it obviously a prototype.
+ * **Clerk is resolved by the caller, not here.** This function takes a subject
+ * and never imports `@clerk/nextjs/server`, because that import drags React's
+ * client context into everything downstream — and `packages/server` is imported
+ * by the worker, a plain Node process, and by the database check suites, which
+ * run in a node environment where `React.createContext` does not exist. The web
+ * app's `authorized` wrapper calls `auth()` and passes the result in.
+ *
+ * The mock header path below is the pre-Clerk mechanism and is on its way out.
+ * **A route that believes a client-supplied identity header is an impersonation
+ * endpoint** — the mock sign-in problem ("hands a session to whoever clicks a
+ * button") moved to the server, where there is no service worker to make it
+ * obviously a prototype.
  *
  * So the header is read only when `MOCK_IDENTITY` is explicitly enabled, and
  * that variable is deliberately **not** `NEXT_PUBLIC_`: it is a server-side
@@ -59,9 +74,46 @@ const unauthenticated = (message: string): IdentityResult => ({
 const mockIdentityEnabled = (): boolean =>
   process.env.MOCK_IDENTITY === "enabled";
 
+/**
+ * Admit a known account, or say which of the two reasons refused it.
+ *
+ * Shared by both paths below so that a Clerk subject and a mock identity cannot
+ * drift apart on the allowlist question — D009 makes "authenticated" and
+ * "allowed in" different answers, and two copies of that rule is one too many.
+ */
+const admit = (user: User | null): IdentityResult => {
+  // An unknown subject is unauthenticated, not "not allowed": there is no
+  // account, so there is nothing to allow. Keeping them distinct matters
+  // because the two have different answers in the UI — one offers sign-in, the
+  // other explains that this account cannot be admitted.
+  if (user === null) return unauthenticated("No active session.");
+
+  if (!user.allowlisted) {
+    return {
+      ok: false,
+      code: "NOT_ALLOWED",
+      message: "This account is not on the allowlist.",
+    };
+  }
+
+  return { ok: true, user };
+};
+
 export const resolveIdentity = async (
   headers: Headers,
+  /**
+   * The Clerk subject, or `null` when nobody is signed in.
+   *
+   * Taken as a parameter rather than read here — see the note above. `undefined`
+   * is deliberately not accepted: a caller that forgot to resolve it would
+   * otherwise fall through to the mock path and look like a signed-out visitor.
+   */
+  clerkUserId: string | null,
 ): Promise<IdentityResult> => {
+  if (clerkUserId !== null) {
+    return admit(await prisma.user.findUnique({ where: { clerkUserId } }));
+  }
+
   if (!mockIdentityEnabled()) {
     // Deliberately says nothing about the header. A build without the flag has
     // no sessions of any kind, and telling a caller that a different
@@ -74,24 +126,7 @@ export const resolveIdentity = async (
     return unauthenticated("No active session.");
   }
 
-  const user = await prisma.user.findUnique({
-    where: { mockIdentity: claimed },
-  });
-  // An unknown identity is unauthenticated, not "not allowed": there is no
-  // account, so there is nothing to allow. Keeping them distinct matters
-  // because the two have different answers in the UI — one offers sign-in, the
-  // other explains that this account cannot be admitted.
-  if (user === null) {
-    return unauthenticated("No active session.");
-  }
-
-  if (!user.allowlisted) {
-    return {
-      ok: false,
-      code: "NOT_ALLOWED",
-      message: "This account is not on the allowlist.",
-    };
-  }
-
-  return { ok: true, user };
+  return admit(
+    await prisma.user.findUnique({ where: { mockIdentity: claimed } }),
+  );
 };

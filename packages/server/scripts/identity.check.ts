@@ -60,7 +60,7 @@ describe("resolveIdentity", () => {
     // because no server was listening. With the flag unset there are no
     // sessions of any kind, however well-formed the request.
     delete process.env.MOCK_IDENTITY;
-    const result = await resolveIdentity(headersFor(allowed));
+    const result = await resolveIdentity(headersFor(allowed), null);
 
     expect(result.ok).toBe(false);
     expect(result).toMatchObject({ code: "UNAUTHENTICATED" });
@@ -72,7 +72,7 @@ describe("resolveIdentity", () => {
     // under a truthy check.
     for (const value of ["false", "0", "disabled", "ENABLED", "1"]) {
       process.env.MOCK_IDENTITY = value;
-      const result = await resolveIdentity(headersFor(allowed));
+      const result = await resolveIdentity(headersFor(allowed), null);
       expect(result.ok, `MOCK_IDENTITY=${value} must not grant a session`).toBe(
         false,
       );
@@ -85,35 +85,124 @@ describe("resolveIdentity", () => {
     });
 
     it("refuses a request with no header", async () => {
-      const result = await resolveIdentity(headersFor(null));
+      const result = await resolveIdentity(headersFor(null), null);
       expect(result).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
     });
 
     it("refuses an empty header", async () => {
-      const result = await resolveIdentity(headersFor(""));
+      const result = await resolveIdentity(headersFor(""), null);
       expect(result).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
     });
 
     it("refuses an identity with no row", async () => {
       // Unauthenticated rather than not-allowed: there is no account, so there
       // is nothing to allow. The two have different answers in the UI.
-      const result = await resolveIdentity(headersFor("user_mock_nobody"));
+      const result = await resolveIdentity(
+        headersFor("user_mock_nobody"),
+        null,
+      );
       expect(result).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
     });
 
     it("refuses an account that exists and is not allowlisted", async () => {
       // D009's own state. This is the assertion that fails if the allowlist
       // check is inverted or removed, and nothing else in the suite does.
-      const result = await resolveIdentity(headersFor(refused));
+      const result = await resolveIdentity(headersFor(refused), null);
       expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
     });
 
     it("admits an allowlisted account, and says which one", async () => {
-      const result = await resolveIdentity(headersFor(allowed));
+      const result = await resolveIdentity(headersFor(allowed), null);
       expect(result.ok).toBe(true);
       if (!result.ok) throw new Error("unreachable");
       expect(result.user.mockIdentity).toBe(allowed);
       expect(result.user.allowlisted).toBe(true);
     });
+  });
+});
+
+/**
+ * The Clerk branch, which is the one that matters from M09.
+ *
+ * `resolveIdentity` does not call `auth()` — the web app's `authorized` wrapper
+ * does and passes the subject in — so these cases need no Clerk mock at all.
+ * That separation is the whole reason for the parameter, and it is what lets the
+ * authorization rule be tested against real rows in a node environment.
+ *
+ * All four are denials or near-denials. An "admits a signed-in user" test alone
+ * passes with the allowlist check deleted.
+ */
+describe("resolveIdentity with a Clerk subject", () => {
+  const allowed = "user_clerk_check_allowed";
+  const refused = "user_clerk_check_refused";
+
+  /**
+   * Its own fixtures, and that is the point rather than tidiness.
+   *
+   * The first version reused the rows created by the describe above — which
+   * deletes them in its own `afterAll`, so all three cases here ran against an
+   * empty table and failed as "not signed in". A sibling describe cannot borrow
+   * a sibling's setup, and the failure read exactly like a broken Clerk branch.
+   *
+   * The flag is explicitly OFF throughout, which proves the Clerk path does not
+   * depend on it — and is what makes deleting `MOCK_IDENTITY` in the next slice
+   * a removal rather than a rewrite.
+   */
+  const original = process.env.MOCK_IDENTITY;
+
+  beforeAll(async () => {
+    delete process.env.MOCK_IDENTITY;
+    await prisma.user.upsert({
+      where: { clerkUserId: allowed },
+      update: { allowlisted: true },
+      create: { clerkUserId: allowed, allowlisted: true },
+    });
+    await prisma.user.upsert({
+      where: { clerkUserId: refused },
+      update: { allowlisted: false },
+      create: { clerkUserId: refused, allowlisted: false },
+    });
+  });
+
+  afterAll(async () => {
+    if (original === undefined) delete process.env.MOCK_IDENTITY;
+    else process.env.MOCK_IDENTITY = original;
+    await prisma.user.deleteMany({
+      where: { clerkUserId: { in: [allowed, refused] } },
+    });
+  });
+
+  it("admits an allowlisted subject with no header and no flag", async () => {
+    const result = await resolveIdentity(new Headers(), allowed);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("unreachable");
+    expect(result.user.clerkUserId).toBe(allowed);
+  });
+
+  it("refuses a subject whose account is not allowlisted", async () => {
+    // D009's state, now reachable through a real identity provider: signed in,
+    // and still not admitted. The assertion that fails if the allowlist check is
+    // skipped on the Clerk path only.
+    const result = await resolveIdentity(new Headers(), refused);
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+  });
+
+  it("refuses a subject with no row", async () => {
+    // A Clerk account can exist without an account here — signing up with
+    // Google creates the former, not the latter. Unauthenticated rather than
+    // not-allowed, because there is nothing yet to allow.
+    const result = await resolveIdentity(new Headers(), "user_clerk_nobody");
+    expect(result).toMatchObject({ ok: false, code: "UNAUTHENTICATED" });
+  });
+
+  it("ignores the mock header entirely when a subject is present", async () => {
+    // The impersonation case. A signed-in visitor sending somebody else's
+    // `x-mock-identity` must be themselves, not the account they named — and
+    // with the flag off the header is inert anyway, which this asserts twice
+    // over on purpose.
+    const headers = new Headers();
+    headers.set(MOCK_IDENTITY_HEADER, "user_mock_check_allowed");
+    const result = await resolveIdentity(headers, refused);
+    expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
   });
 });

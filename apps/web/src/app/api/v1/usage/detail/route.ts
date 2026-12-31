@@ -3,7 +3,8 @@ import {
   deriveStorageBreakdown,
   reclaimableBytes,
 } from "@readalong/shared/usage";
-import { apiOk, authorized } from "@readalong/server/http";
+import { apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import {
   listDocumentTitles,
   listOwnerVersions,

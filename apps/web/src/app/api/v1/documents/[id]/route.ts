@@ -12,7 +12,8 @@ import {
   titleProblemsOf,
   validateDraft,
 } from "@readalong/shared/text";
-import { apiError, apiOk, authorized } from "@readalong/server/http";
+import { apiError, apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 import { removeDocument } from "@readalong/server/storage";
 import {
   findDocumentSummary,

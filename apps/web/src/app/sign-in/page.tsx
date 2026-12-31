@@ -1,5 +1,6 @@
+import { SignIn } from "@clerk/nextjs";
 import type { Metadata } from "next";
-import Link from "next/link";
+import { Suspense } from "react";
 import { MockApiBoundary } from "@/components/mock-api-boundary";
 import { MockOnly } from "@/components/mock-only";
 import { MockSignIn } from "@/features/auth/mock-sign-in";
@@ -20,7 +21,7 @@ export const metadata: Metadata = { title: "Sign in" };
 export default function SignInPage() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-md flex-col justify-center px-6 py-16">
-      <MockOnly instead={<NoMockSignIn />}>
+      <MockOnly instead={<ClerkSignIn />}>
         <MockApiBoundary>
           <MockSignIn />
         </MockApiBoundary>
@@ -30,28 +31,25 @@ export default function SignInPage() {
 }
 
 /**
- * What a real build says here.
+ * What a real build shows here: Clerk.
  *
- * Not "this build has no backend", which is what the shared gate used to say and
- * is no longer true — there is a backend, it is just not reachable from a screen
- * that exists to hand out mock sessions. Clerk replaces this at M09.
+ * `routing="hash"` rather than a `[[...sign-in]]` catch-all. The catch-all is
+ * Clerk's default recommendation and would mean restructuring a route the mock
+ * suite already drives; hash routing keeps every sub-step of sign-in on this one
+ * path, so `/sign-in` means the same thing in both builds.
+ *
+ * Wrapped in `<Suspense>` because this is a Server Component page and the
+ * component reads request data. Without it, a build with `cacheComponents`
+ * enabled fails rather than warns.
  */
-const NoMockSignIn = () => (
-  <div className="space-y-3 text-sm">
-    <h1 className="text-base font-semibold">No sign-in in this build</h1>
-    <p className="text-muted-foreground">
-      Mock sign-in hands an allowlisted session to anyone who clicks, so it is
-      compiled in only when{" "}
-      <code>NEXT_PUBLIC_MOCK_API=&quot;enabled&quot;</code>. Google sign-in
-      through Clerk replaces it at M09.
-    </p>
-    <p className="text-muted-foreground">
-      The API itself is running and answering — this page is the one thing that
-      cannot exist here.{" "}
-      <Link className="underline" href="/demo">
-        The demos
-      </Link>{" "}
-      need no account.
-    </p>
-  </div>
+const ClerkSignIn = () => (
+  <Suspense
+    fallback={
+      <p className="text-muted-foreground text-sm" role="status">
+        Loading sign-in…
+      </p>
+    }
+  >
+    <SignIn routing="hash" />
+  </Suspense>
 );

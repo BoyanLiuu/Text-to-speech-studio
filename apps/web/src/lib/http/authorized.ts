@@ -1,6 +1,6 @@
-import type { User } from "../generated/prisma/client.ts";
-import { resolveIdentity } from "../identity/resolve.ts";
-import { apiError } from "./responses.ts";
+import { apiError } from "@readalong/server/http";
+import { resolveIdentity, type User } from "@readalong/server/identity";
+import { clerkSubject } from "./clerk-subject";
 
 /**
  * Every authorized route, with the two questions answered before the handler
@@ -23,6 +23,15 @@ import { apiError } from "./responses.ts";
  * to Next's two-parameter handler type — so wrapping `/documents/[id]` would
  * have compiled cleanly and left the handler with no `params` at all, in a
  * wrapper whose own documentation claims to cover every authorized route.
+ *
+ * ### Why this lives in `apps/web` and not in `packages/server`
+ *
+ * Because `auth()` does. Importing `@clerk/nextjs/server` pulls React's client
+ * context into whatever imports it, and `packages/server` is imported by the
+ * worker — a plain Node process — and by the database check suites, which run in
+ * a node environment where `React.createContext` does not exist. Resolving the
+ * subject here and passing it to `resolveIdentity` keeps that package free of
+ * Clerk entirely, which is the same split `paste` records in its `proxy.ts`.
  */
 export const authorized =
   <Context>(
@@ -33,7 +42,10 @@ export const authorized =
     ) => Promise<Response>,
   ) =>
   async (request: Request, context: Context): Promise<Response> => {
-    const identity = await resolveIdentity(request.headers);
+    const identity = await resolveIdentity(
+      request.headers,
+      await clerkSubject(),
+    );
     if (!identity.ok) return apiError(identity.code, identity.message);
     return handler(identity.user, request, context);
   };

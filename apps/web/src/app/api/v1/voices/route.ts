@@ -4,7 +4,8 @@ import {
   needsProviderVerification,
   voicesFor,
 } from "@readalong/shared/voices";
-import { apiOk, authorized } from "@readalong/server/http";
+import { apiOk } from "@readalong/server/http";
+import { authorized } from "@/lib/http/authorized";
 
 /**
  * The voice catalog — the first real route, and deliberately the simplest.
