@@ -31,7 +31,9 @@ beforeAll(() => {
   const storageStack = new StorageStack(app, stackName("Storage"), {
     webOrigin: "https://readalong.test",
   });
-  const processingStack = new ProcessingStack(app, stackName("Processing"), {});
+  const processingStack = new ProcessingStack(app, stackName("Processing"), {
+    assets: storageStack.assets,
+  });
   const iamStack = new IamStack(app, stackName("Iam"), {
     assets: storageStack.assets,
     generation: processingStack.generation,
@@ -432,18 +434,38 @@ describe("the generation worker", () => {
   });
 
   /**
-   * No secrets in the template, asserted negatively.
+   * Bounded concurrency, matching the application's own limit.
    *
-   * The worker needs `DATABASE_URL` — which carries a password — and a
-   * CloudFormation template is stored, versioned and readable by anyone with
-   * stack access. An `Environment` block here would put it there. The variables
-   * are set after deployment instead, which `RUNBOOK.md` records as a step
-   * rather than the template pretending to solve.
+   * Each invocation opens a connection to a pooler allowing fifteen clients
+   * across every app in this workspace. The application caps concurrent jobs at
+   * three; this makes the infrastructure cap them too, so a retry storm cannot
+   * exhaust an allowance that other projects are drawing on.
    */
-  it("carries no environment variables at all", () => {
+  it("runs no more than three at once", () => {
+    processing.hasResourceProperties("AWS::Lambda::Function", {
+      ReservedConcurrentExecutions: 3,
+    });
+  });
+
+  /**
+   * Non-secret variables only, asserted by naming what must be absent.
+   *
+   * `DATABASE_URL` and `ASSET_URL_SECRET` carry credentials and are set by hand
+   * after deployment; a template is stored, versioned and readable by anyone
+   * with stack access. `AWS_REGION` is reserved by Lambda and rejected at deploy
+   * time if set — the absence is a requirement, not a preference.
+   */
+  it("carries no credentials and does not set a reserved variable", () => {
     const functions = processing.findResources("AWS::Lambda::Function");
     for (const fn of Object.values(functions)) {
-      expect(fn.Properties.Environment).toBeUndefined();
+      const variables = (fn.Properties.Environment?.Variables ?? {}) as Record<
+        string,
+        unknown
+      >;
+      expect(Object.keys(variables).sort()).toEqual([
+        "ASSET_BUCKET",
+        "ASSET_ROOT",
+      ]);
     }
   });
 

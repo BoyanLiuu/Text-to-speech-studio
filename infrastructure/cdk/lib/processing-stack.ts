@@ -4,6 +4,7 @@ import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { Architecture, Runtime } from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
+import type { Bucket } from "aws-cdk-lib/aws-s3";
 import { Queue, QueueEncryption } from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
 import { resourceName } from "./naming.ts";
@@ -20,12 +21,17 @@ import { resourceName } from "./naming.ts";
  * and region rather than globally, so there is no uniqueness problem to solve and
  * a readable name is worth having in a console that holds several projects.
  */
+export type ProcessingStackProps = StackProps & {
+  /** Where the worker writes its bytes. Its name becomes `ASSET_BUCKET`. */
+  readonly assets: Bucket;
+};
+
 export class ProcessingStack extends Stack {
   public readonly generation: Queue;
   public readonly generationDeadLetter: Queue;
   public readonly worker: NodejsFunction;
 
-  constructor(scope: Construct, id: string, props: StackProps) {
+  constructor(scope: Construct, id: string, props: ProcessingStackProps) {
     super(scope, id, props);
 
     /**
@@ -98,12 +104,24 @@ export class ProcessingStack extends Stack {
      * same thing — but the pair has to agree, and the day somebody raises the
      * batch size is the day silence here re-runs work that succeeded.
      *
-     * No `environment` block. The function needs `DATABASE_URL`, `ASSET_BUCKET`
-     * and the rest, and **not one of them belongs in a CloudFormation template**:
-     * `DATABASE_URL` carries a password, and a template is stored, versioned and
-     * readable by anyone with stack access. They are set after deployment, which
-     * is the gap `RUNBOOK.md` records rather than the template pretending to
-     * solve.
+     * ### Which variables are here, and which are not
+     *
+     * The non-secret ones, because CDK can wire them from the resources
+     * themselves and a value the template already contains is not a secret. The
+     * two that carry credentials — `DATABASE_URL` and `ASSET_URL_SECRET` — are
+     * set by hand after deployment: a template is stored, versioned and readable
+     * by anyone with stack access, and a password in one is a password in all of
+     * those places.
+     *
+     * **`AWS_REGION` is deliberately absent.** Lambda reserves it and supplies it
+     * to every invocation; setting it is rejected at deploy time. The server's
+     * env schema reads it and gets it for free.
+     *
+     * **`ASSET_ROOT` is `/tmp` and will never be written to.** It is required
+     * unconditionally — checkpoint 1 chose that so a deployment typo could not
+     * silently fall back to a container disk — and a Lambda using S3 still has to
+     * satisfy it. `/tmp` is the only writable path there, so it is the honest
+     * value for a setting this process does not use.
      */
     this.worker = new NodejsFunction(this, "GenerationWorker", {
       functionName: resourceName("generation-worker"),
@@ -136,6 +154,25 @@ export class ProcessingStack extends Stack {
        */
       timeout: Duration.minutes(15),
       memorySize: 1024,
+      environment: {
+        ASSET_BUCKET: props.assets.bucketName,
+        ASSET_ROOT: "/tmp",
+      },
+      /**
+       * Three at once, matching the application's own global limit.
+       *
+       * Each invocation builds a `PrismaClient` against a pooler that allows
+       * **15 clients across every app in this workspace** — `paste` and `nexdo`
+       * draw on the same allowance. The app already caps concurrent jobs at
+       * three, but nothing enforced that here, so a retry storm could open
+       * connections until somebody else's project failed with
+       * `EMAXCONNSESSION` — which reads like a connection leak and is not one.
+       *
+       * Infrastructure bounding what the application also bounds is not
+       * belt-and-braces: the application's limit protects the budget, and this
+       * one protects a shared resource the application knows nothing about.
+       */
+      reservedConcurrentExecutions: 3,
       /**
        * An explicit log group, not `logRetention`.
        *

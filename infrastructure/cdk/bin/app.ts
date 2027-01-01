@@ -48,14 +48,29 @@ const storage = new StorageStack(app, stackName("Storage"), {
 });
 
 const processing = new ProcessingStack(app, stackName("Processing"), {
-  description: "Generation queue and its dead-letter queue.",
+  description: "Generation queue, dead-letter queue and the worker.",
+  assets: storage.assets,
 });
 
-new IamStack(app, stackName("Iam"), {
+const iam = new IamStack(app, stackName("Iam"), {
   description: "Per-component permissions. The web runtime has no Polly.",
   assets: storage.assets,
   generation: processing.generation,
 });
+
+/**
+ * The worker's role gets the generation policy, which is what `IamStack`'s own
+ * note promised: "policies, not roles — M09 attaches them to the roles it
+ * creates". This is that attachment.
+ *
+ * Here rather than in either stack, because neither can do it: `IamStack` needs
+ * the queue from `ProcessingStack`, so `ProcessingStack` cannot in turn depend on
+ * `IamStack` without a cycle. The app is where both already exist.
+ *
+ * Without it the worker has a default role that can write logs and nothing else
+ * — it would claim a stage and fail to store what it produced.
+ */
+iam.generation.attachToRole(processing.worker.role!);
 
 /**
  * The cost alerts (F003), which belong to the account rather than to the app.

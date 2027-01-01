@@ -102,6 +102,11 @@ One-time, and all of it before the first Polly call.
 
 - [ ] Budget and zero-spend tripwire deployed, and the **email subscription
       confirmed** — an unconfirmed subscription is a budget that notifies nobody.
+- [ ] **The worker's two secret variables set by hand**: `DATABASE_URL` and
+      `ASSET_URL_SECRET`. They are deliberately absent from the template, so the
+      function deploys successfully and then throws at import until they exist —
+      a CloudWatch error, not a deploy failure. `ASSET_BUCKET` and `ASSET_ROOT`
+      come from the stack; `AWS_REGION` comes from Lambda.
 - [ ] Cost anomaly monitor live.
 - [ ] `webRuntime` policy attached, and `pnpm --filter @readalong/cdk test` green
       — it asserts **no Polly anywhere** in that document, negatively, across the
