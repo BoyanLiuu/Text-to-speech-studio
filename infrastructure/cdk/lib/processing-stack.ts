@@ -1,8 +1,14 @@
 import { join } from "node:path";
 import { Duration, Stack, type StackProps } from "aws-cdk-lib";
+import { Rule, Schedule } from "aws-cdk-lib/aws-events";
+import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
 import { Architecture, Runtime } from "aws-cdk-lib/aws-lambda";
-import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
+import {
+  NodejsFunction,
+  OutputFormat,
+  type BundlingOptions,
+} from "aws-cdk-lib/aws-lambda-nodejs";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import type { Bucket } from "aws-cdk-lib/aws-s3";
 import { Queue, QueueEncryption } from "aws-cdk-lib/aws-sqs";
@@ -21,6 +27,25 @@ import { resourceName } from "./naming.ts";
  * and region rather than globally, so there is no uniqueness problem to solve and
  * a readable name is worth having in a console that holds several projects.
  */
+/**
+ * How every function in this stack is bundled.
+ *
+ * Shared rather than repeated, and `format` is why. `packages/server` uses
+ * `import.meta`, which CommonJS turns into a build warning and then a runtime
+ * `undefined` surfacing somewhere unrelated — so a third function that omitted
+ * this would reintroduce that silently. One object means the setting cannot be
+ * forgotten, only changed.
+ *
+ * `@aws-sdk/*` is external because the Node 22 runtime ships it; bundling it
+ * would add megabytes per deploy for code already on the host.
+ */
+const BUNDLING: BundlingOptions = {
+  externalModules: ["@aws-sdk/*"],
+  minify: true,
+  sourceMap: true,
+  format: OutputFormat.ESM,
+};
+
 export type ProcessingStackProps = StackProps & {
   /** Where the worker writes its bytes. Its name becomes `ASSET_BUCKET`. */
   readonly assets: Bucket;
@@ -30,6 +55,7 @@ export class ProcessingStack extends Stack {
   public readonly generation: Queue;
   public readonly generationDeadLetter: Queue;
   public readonly worker: NodejsFunction;
+  public readonly sweep: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: ProcessingStackProps) {
     super(scope, id, props);
@@ -191,29 +217,10 @@ export class ProcessingStack extends Stack {
         logGroupName: `/aws/lambda/${resourceName("generation-worker")}`,
         retention: RetentionDays.ONE_WEEK,
       }),
-      bundling: {
-        /**
-         * Bundled with the local esbuild. CDK falls back to running it in Docker
-         * when none is installed, and Docker is not available here — which is
-         * why `esbuild` is a dev dependency and in `allowBuilds`.
-         *
-         * `@aws-sdk/*` is excluded because the Node 22 runtime ships it. Bundling
-         * it would add megabytes to every deploy for code already on the host.
-         */
-        externalModules: ["@aws-sdk/*"],
-        minify: true,
-        sourceMap: true,
-        /**
-         * ESM, because `packages/server` uses `import.meta`.
-         *
-         * Bundled as CommonJS — esbuild's default here — that becomes a warning
-         * and then a runtime failure: `import.meta` has no meaning in CJS, so
-         * whatever reads it gets `undefined` and fails somewhere else entirely.
-         * The synth warning was the only sign, and `offline.test.ts` asserts
-         * there are none precisely so a warning cannot become background noise.
-         */
-        format: OutputFormat.ESM,
-      },
+      // Bundled with the local esbuild. CDK falls back to Docker when none is
+      // installed, and Docker is not available here — which is why `esbuild` is a
+      // dev dependency and in `allowBuilds`.
+      bundling: BUNDLING,
     });
 
     /**
@@ -230,5 +237,66 @@ export class ProcessingStack extends Stack {
         reportBatchItemFailures: true,
       }),
     );
+
+    /**
+     * The scheduled tick, and it is not housekeeping.
+     *
+     * Two jobs: reclaim stages whose worker went silent, and wake a worker if
+     * anything is waiting to be claimed. The second is what makes the queue's
+     * design safe — a publish that never lands leaves a PENDING stage nobody was
+     * told about, and an outbox, the proper answer, was deferred by F001 until
+     * there was something to publish to. Without this, a lost message costs the
+     * job instead of a minute.
+     *
+     * Small and short: it runs three queries and may send one message. A minute
+     * is the shortest `Schedule.rate` worth having and matches the local
+     * worker's own sweep interval, so a dead worker is recovered on the same
+     * timescale whether it was a laptop process or a function.
+     */
+    this.sweep = new NodejsFunction(this, "GenerationSweep", {
+      functionName: resourceName("generation-sweep"),
+      entry: join(
+        import.meta.dirname,
+        "../../../packages/server/src/generation/sweep.ts",
+      ),
+      handler: "handler",
+      runtime: Runtime.NODEJS_22_X,
+      architecture: Architecture.ARM_64,
+      timeout: Duration.seconds(30),
+      memorySize: 512,
+      /**
+       * One at a time, always.
+       *
+       * Two sweeps running together would both reclaim and both nudge — the
+       * reclaim is idempotent under its `updateMany` predicate, but the second
+       * nudge is a message for a worker that will claim nothing. More to the
+       * point, each sweep holds a database connection from an allowance shared
+       * with every other app in this workspace.
+       */
+      reservedConcurrentExecutions: 1,
+      environment: { ASSET_ROOT: "/tmp" },
+      logGroup: new LogGroup(this, "GenerationSweepLogs", {
+        logGroupName: `/aws/lambda/${resourceName("generation-sweep")}`,
+        retention: RetentionDays.ONE_WEEK,
+      }),
+      bundling: BUNDLING,
+    });
+
+    /**
+     * It publishes, so it needs send rights — and only those.
+     *
+     * Not the `generation` managed policy the worker carries: that grants Polly
+     * and object writes, and this function synthesizes nothing. §10 separates
+     * permissions by what runs, and a sweep that could call a paid provider
+     * would be the clearest possible violation of it.
+     */
+    this.generation.grantSendMessages(this.sweep);
+    this.sweep.addEnvironment("GENERATION_QUEUE_URL", this.generation.queueUrl);
+
+    new Rule(this, "GenerationSweepSchedule", {
+      ruleName: resourceName("generation-sweep"),
+      schedule: Schedule.rate(Duration.minutes(1)),
+      targets: [new LambdaFunction(this.sweep)],
+    });
   }
 }

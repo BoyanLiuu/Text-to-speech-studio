@@ -17,7 +17,9 @@ export {
 export {
   claimStage,
   completeStageWithAsset,
+  countPendingStages,
   failStage,
+  sweepAbandonedStages,
   type ClaimedStage,
   type CompletionOutcome,
 } from "./claim.ts";

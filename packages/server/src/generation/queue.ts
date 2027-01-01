@@ -55,8 +55,17 @@ if (!parsed.success) {
 const queueEnv = parsed.data;
 
 export type GenerationQueue = {
-  /** Resolves whether or not a message was sent; see the note on absence. */
-  publish(jobId: string): Promise<void>;
+  /**
+   * Wake a worker.
+   *
+   * `jobId` is **optional and is only ever a trace**, never an instruction — the
+   * handler ignores the body entirely. The scheduled sweep has no job to name,
+   * and passing a stand-in like `"sweep"` would put a value in the message that
+   * looks like a job id and matches no job. Omitted is truthful; invented is not.
+   *
+   * Resolves whether or not a message was sent; see the note on absence.
+   */
+  publish(jobId?: string): Promise<void>;
 };
 
 /**
@@ -76,12 +85,17 @@ export const createGenerationQueue = (input: {
       new SendMessageCommand({
         QueueUrl: input.queueUrl,
         /**
-         * JSON with one field, not a bare id.
+         * JSON, not a bare id.
          *
          * A bare id is indistinguishable from any other string a queue might
          * carry, and the first time something else needs to be in the message
-         * the format changes with no way to tell old from new. One object with a
-         * named field costs nothing and is extensible without ambiguity.
+         * the format changes with no way to tell old from new. An object costs
+         * nothing and is extensible without ambiguity.
+         *
+         * `undefined` disappears under `JSON.stringify`, so a nudge with no job
+         * to name sends `{}` rather than a null field — absent rather than
+         * empty, which is the difference between "there is no job id" and "the
+         * job id is nothing".
          */
         MessageBody: JSON.stringify({ jobId }),
       }),

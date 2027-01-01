@@ -46,6 +46,17 @@ describe("createGenerationQueue", () => {
     });
   });
 
+  it("sends an empty object when there is no job to name", async () => {
+    // The scheduled sweep's case. `undefined` disappears under `JSON.stringify`,
+    // so the body is `{}` — absent rather than an invented id like "sweep",
+    // which would look like a job and match none.
+    const { sent, client } = fakeClient();
+
+    await createGenerationQueue({ client, queueUrl: QUEUE_URL }).publish();
+
+    expect(JSON.parse(String(sent[0].MessageBody))).toEqual({});
+  });
+
   it("carries no stage, attempt or text", async () => {
     /**
      * The assertion that keeps the message a nudge.
@@ -65,6 +76,8 @@ describe("createGenerationQueue", () => {
       unknown
     >;
     expect(Object.keys(body)).toEqual(["jobId"]);
+    expect(body).not.toHaveProperty("stage");
+    expect(body).not.toHaveProperty("attempt");
   });
 });
 

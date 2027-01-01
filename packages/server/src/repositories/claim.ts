@@ -507,3 +507,24 @@ export const releaseClaim = async (input: {
   });
   return count === 0 ? "stale" : "recorded";
 };
+
+/**
+ * How many stages are waiting for somebody to claim them.
+ *
+ * The question the scheduled sweep asks, and it is not the one
+ * `sweepAbandonedStages` answers. That reclaims stages whose worker went
+ * silent — claimed, heartbeat stale. A stage that was never claimed at all has
+ * no stale heartbeat and is invisible to it.
+ *
+ * Which is exactly the state a lost queue publish leaves behind: admission
+ * commits the rows, the message never lands, and a PENDING stage sits with
+ * nobody woken. `queue.ts` records that gap and names this as what closes it —
+ * the sweep asks whether any PENDING work exists and nudges if so, so a lost
+ * publish costs a delay rather than the job.
+ *
+ * A count rather than a claim, because the scheduled process does not do the
+ * work: it wakes the worker, which keeps one consumer and one code path for
+ * synthesis.
+ */
+export const countPendingStages = async (): Promise<number> =>
+  prisma.generationStage.count({ where: { state: "PENDING" } });

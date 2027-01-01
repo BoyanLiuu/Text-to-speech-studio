@@ -53,6 +53,12 @@ pkill -f scripts/worker.ts
 aws lambda list-event-source-mappings \
   --function-name readalong-studio-generation-worker
 aws lambda update-event-source-mapping --uuid <uuid> --no-enabled
+
+# And the scheduled sweep, which otherwise puts a message back on the queue
+# within a minute. Disabling the mapping alone leaves it nudging a worker that
+# cannot take the message — harmless, and it makes the logs read as though
+# something is still trying.
+aws events disable-rule --name readalong-studio-generation-sweep
 ```
 
 **`pkill` does nothing to the deployed worker**, which is the mistake this

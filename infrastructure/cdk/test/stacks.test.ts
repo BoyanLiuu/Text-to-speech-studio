@@ -456,16 +456,29 @@ describe("the generation worker", () => {
    * time if set — the absence is a requirement, not a preference.
    */
   it("carries no credentials and does not set a reserved variable", () => {
+    /**
+     * Asserted as a rule over every function, not as an inventory of one.
+     *
+     * The first version listed the exact keys the worker had. It passed until
+     * the sweep arrived carrying different ones, and then failed while nothing
+     * was wrong. What must hold is narrower and permanent: no variable that
+     * names a credential, and never `AWS_REGION`.
+     */
+    const forbidden = ["DATABASE_URL", "ASSET_URL_SECRET", "AWS_REGION"];
     const functions = processing.findResources("AWS::Lambda::Function");
+
+    expect(Object.keys(functions)).not.toHaveLength(0);
     for (const fn of Object.values(functions)) {
       const variables = (fn.Properties.Environment?.Variables ?? {}) as Record<
         string,
         unknown
       >;
-      expect(Object.keys(variables).sort()).toEqual([
-        "ASSET_BUCKET",
-        "ASSET_ROOT",
-      ]);
+      for (const name of forbidden) {
+        expect(
+          Object.keys(variables),
+          `${name} must never be in a template`,
+        ).not.toContain(name);
+      }
     }
   });
 
@@ -474,5 +487,48 @@ describe("the generation worker", () => {
     processing.hasResourceProperties("AWS::Logs::LogGroup", {
       RetentionInDays: 7,
     });
+  });
+});
+
+describe("the scheduled sweep", () => {
+  it("runs every minute", () => {
+    // Matching the local worker's own sweep interval, so a dead worker is
+    // recovered on the same timescale either way.
+    processing.hasResourceProperties("AWS::Events::Rule", {
+      ScheduleExpression: "rate(1 minute)",
+      State: "ENABLED",
+    });
+  });
+
+  it("runs one at a time", () => {
+    // Two sweeps together both nudge, and the second message wakes a worker
+    // that claims nothing — and each holds a connection from an allowance
+    // shared with every other app in this workspace.
+    processing.hasResourceProperties("AWS::Lambda::Function", {
+      FunctionName: `${PROJECT}-generation-sweep`,
+      ReservedConcurrentExecutions: 1,
+    });
+  });
+
+  /**
+   * The assertion that matters most here, and it is negative.
+   *
+   * The sweep sends a message and nothing else. It must not be able to call
+   * Polly — §10 separates permissions by what runs, and a function on a
+   * one-minute timer holding a paid provider grant is the worst shape that
+   * separation exists to prevent. Asserted over every policy attached to its
+   * role rather than over one document, because a grant added anywhere would do.
+   */
+  it("can send a message and cannot call a provider", () => {
+    const policies = processing.findResources("AWS::IAM::Policy");
+    const sweepPolicies = Object.values(policies).filter((policy) =>
+      JSON.stringify(policy).includes("GenerationSweep"),
+    );
+
+    expect(sweepPolicies).not.toHaveLength(0);
+    const document = JSON.stringify(sweepPolicies);
+    expect(document).toContain("sqs:SendMessage");
+    expect(document).not.toContain("polly:");
+    expect(document).not.toContain("s3:PutObject");
   });
 });
