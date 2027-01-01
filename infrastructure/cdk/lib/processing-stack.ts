@@ -1,4 +1,9 @@
+import { join } from "node:path";
 import { Duration, Stack, type StackProps } from "aws-cdk-lib";
+import { SqsEventSource } from "aws-cdk-lib/aws-lambda-event-sources";
+import { Architecture, Runtime } from "aws-cdk-lib/aws-lambda";
+import { NodejsFunction, OutputFormat } from "aws-cdk-lib/aws-lambda-nodejs";
+import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
 import { Queue, QueueEncryption } from "aws-cdk-lib/aws-sqs";
 import type { Construct } from "constructs";
 import { resourceName } from "./naming.ts";
@@ -18,6 +23,7 @@ import { resourceName } from "./naming.ts";
 export class ProcessingStack extends Stack {
   public readonly generation: Queue;
   public readonly generationDeadLetter: Queue;
+  public readonly worker: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: StackProps) {
     super(scope, id, props);
@@ -75,5 +81,117 @@ export class ProcessingStack extends Stack {
         maxReceiveCount: 3,
       },
     });
+
+    /**
+     * The worker that drains the queue.
+     *
+     * **One stage per invocation, by batch size, not by code.** `batchSize: 1`
+     * is what makes the function's timeout mean something: the handler claims
+     * once per record, so a batch of ten would be ten provider calls against one
+     * fifteen-minute ceiling — and a timeout partway through abandons the claim
+     * it was holding rather than failing it. One record, one claim, one bounded
+     * piece of work.
+     *
+     * `reportBatchItemFailures` because the handler returns
+     * `batchItemFailures`. Without it Lambda ignores that response and
+     * redelivers the whole batch on any throw, which with a batch of one is the
+     * same thing — but the pair has to agree, and the day somebody raises the
+     * batch size is the day silence here re-runs work that succeeded.
+     *
+     * No `environment` block. The function needs `DATABASE_URL`, `ASSET_BUCKET`
+     * and the rest, and **not one of them belongs in a CloudFormation template**:
+     * `DATABASE_URL` carries a password, and a template is stored, versioned and
+     * readable by anyone with stack access. They are set after deployment, which
+     * is the gap `RUNBOOK.md` records rather than the template pretending to
+     * solve.
+     */
+    this.worker = new NodejsFunction(this, "GenerationWorker", {
+      functionName: resourceName("generation-worker"),
+      /**
+       * Resolved from this file, not from the working directory.
+       *
+       * CDK resolves a relative `entry` against the process's cwd, so
+       * `../../packages/server/...` is only correct when synth happens to run
+       * inside this package — which `pnpm cdk:synth` does and CI might not. The
+       * failure is a bundler error about a missing file, which reads as a broken
+       * handler rather than a broken path.
+       */
+      entry: join(
+        import.meta.dirname,
+        "../../../packages/server/src/generation/handler.ts",
+      ),
+      handler: "handler",
+      runtime: Runtime.NODEJS_22_X,
+      // arm64 is cheaper per millisecond and this workload is not latency
+      // sensitive. Nothing here is native, so there is no binary to match.
+      architecture: Architecture.ARM_64,
+      /**
+       * Matching the queue's visibility timeout exactly.
+       *
+       * If the function could run longer than the message stays invisible, SQS
+       * hands the same message to a second worker while the first is still
+       * working — and at M10 that is a second paid provider call for work in
+       * progress. The conditional claim makes the outcome harmless; the
+       * duplicate call is not.
+       */
+      timeout: Duration.minutes(15),
+      memorySize: 1024,
+      /**
+       * An explicit log group, not `logRetention`.
+       *
+       * That option is deprecated, and not cosmetically: it worked by deploying
+       * a custom resource — a second Lambda whose job was to call
+       * `PutRetentionPolicy` on the first one's log group — which meant extra
+       * IAM, an extra function, and a retention setting applied after the fact.
+       * A declared group is the resource itself.
+       *
+       * Seven days, per §D047: the application owns "minimal structured logs
+       * (proposed seven-day retention)". Long enough to investigate a
+       * dead-letter message, short enough that logs are neither a storage bill
+       * nor a growing pile of text somebody wrote.
+       */
+      logGroup: new LogGroup(this, "GenerationWorkerLogs", {
+        logGroupName: `/aws/lambda/${resourceName("generation-worker")}`,
+        retention: RetentionDays.ONE_WEEK,
+      }),
+      bundling: {
+        /**
+         * Bundled with the local esbuild. CDK falls back to running it in Docker
+         * when none is installed, and Docker is not available here — which is
+         * why `esbuild` is a dev dependency and in `allowBuilds`.
+         *
+         * `@aws-sdk/*` is excluded because the Node 22 runtime ships it. Bundling
+         * it would add megabytes to every deploy for code already on the host.
+         */
+        externalModules: ["@aws-sdk/*"],
+        minify: true,
+        sourceMap: true,
+        /**
+         * ESM, because `packages/server` uses `import.meta`.
+         *
+         * Bundled as CommonJS — esbuild's default here — that becomes a warning
+         * and then a runtime failure: `import.meta` has no meaning in CJS, so
+         * whatever reads it gets `undefined` and fails somewhere else entirely.
+         * The synth warning was the only sign, and `offline.test.ts` asserts
+         * there are none precisely so a warning cannot become background noise.
+         */
+        format: OutputFormat.ESM,
+      },
+    });
+
+    /**
+     * The queue drives the function, rather than the function polling it.
+     *
+     * This is the event source mapping, and it is the thing `RUNBOOK.md` §1 has
+     * to name once this exists: stopping the worker stops being
+     * `pkill -f scripts/worker.ts` and becomes disabling this mapping. A
+     * stale stop command in an emergency procedure is worse than none.
+     */
+    this.worker.addEventSource(
+      new SqsEventSource(this.generation, {
+        batchSize: 1,
+        reportBatchItemFailures: true,
+      }),
+    );
   }
 }

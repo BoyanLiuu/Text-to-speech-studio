@@ -39,13 +39,29 @@ generated or delivered. Deleting the row has the same effect as turning both off
 
 **Then stop the worker**, which is what actually calls the provider:
 
+**Which command depends on where the worker is**, and both exist:
+
 ```bash
-pkill -f scripts/worker.ts          # while the worker is a local process
+# A local worker process — development, and anything run by hand.
+pkill -f scripts/worker.ts
 ```
 
-From M09 the worker is a Lambda behind SQS and `pkill` no longer applies — the
-equivalent is disabling its event source mapping. **Update this line when that
-lands**; a runbook with a stale stop command is worse than one with none.
+```bash
+# The deployed worker: a Lambda driven by SQS. Disabling the event source
+# mapping stops it taking new messages. The function is not deleted and the
+# queue keeps them, so re-enabling resumes rather than loses work.
+aws lambda list-event-source-mappings \
+  --function-name readalong-studio-generation-worker
+aws lambda update-event-source-mapping --uuid <uuid> --no-enabled
+```
+
+**`pkill` does nothing to the deployed worker**, which is the mistake this
+section exists to prevent: it exits zero having killed nothing, and reads as
+success.
+
+**Neither stops an invocation already running.** A provider call in flight will
+finish and be billed. The kill switch above is what prevents the _next_ one, and
+is why it comes first.
 
 Confirm it stopped: `/jobs` shows nothing running, and the worker's terminal is
 gone.

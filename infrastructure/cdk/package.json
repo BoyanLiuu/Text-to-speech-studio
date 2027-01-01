@@ -14,6 +14,7 @@
     "aws-cdk": "^2.1037.0",
     "aws-cdk-lib": "^2.230.0",
     "constructs": "^10.4.2",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.1",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"

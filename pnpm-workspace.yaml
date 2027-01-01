@@ -28,3 +28,10 @@ allowBuilds:
   prisma: true
   "@prisma/client": true
   "@prisma/engines": true
+  # esbuild fetches a platform binary in its install script. CDK's
+  # `NodejsFunction` bundles the Lambda with the local esbuild when one is
+  # present and shells out to Docker when it is not — and Docker is not
+  # installed here, so without this the only path to a Lambda template is
+  # blocked. Build-time only: nothing esbuild produces ships in the bundle
+  # except the bundle itself.
+  esbuild: true

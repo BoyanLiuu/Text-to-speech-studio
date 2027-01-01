@@ -389,3 +389,68 @@ describe("CostStack", () => {
     });
   });
 });
+
+describe("the generation worker", () => {
+  /**
+   * One record per invocation, and the two settings that make that true.
+   *
+   * `batchSize: 1` is what gives the function's timeout meaning — the handler
+   * claims once per record, so a batch of ten is ten provider calls against one
+   * fifteen-minute ceiling, and a timeout partway through abandons a claim
+   * rather than failing it.
+   */
+  it("takes one message at a time and reports failures per message", () => {
+    processing.hasResourceProperties("AWS::Lambda::EventSourceMapping", {
+      BatchSize: 1,
+      FunctionResponseTypes: ["ReportBatchItemFailures"],
+    });
+  });
+
+  /**
+   * The function may not outlive the message's invisibility.
+   *
+   * If it could, SQS hands the same message to a second worker while the first
+   * is still working — and at M10 that is a second paid provider call for work
+   * in progress. Asserted as a pair, because the bug is a *relationship* between
+   * two numbers and either one alone looks reasonable.
+   */
+  it("cannot run longer than the message stays invisible", () => {
+    const functions = processing.findResources("AWS::Lambda::Function");
+    const timeouts = Object.values(functions).map(
+      (fn) => fn.Properties.Timeout as number,
+    );
+    const queues = processing.findResources("AWS::SQS::Queue");
+    const visibility = Object.values(queues)
+      .map((queue) => queue.Properties.VisibilityTimeout as number | undefined)
+      .filter((value): value is number => value !== undefined);
+
+    expect(timeouts).not.toHaveLength(0);
+    expect(visibility).not.toHaveLength(0);
+    for (const timeout of timeouts) {
+      expect(timeout).toBeLessThanOrEqual(Math.min(...visibility));
+    }
+  });
+
+  /**
+   * No secrets in the template, asserted negatively.
+   *
+   * The worker needs `DATABASE_URL` — which carries a password — and a
+   * CloudFormation template is stored, versioned and readable by anyone with
+   * stack access. An `Environment` block here would put it there. The variables
+   * are set after deployment instead, which `RUNBOOK.md` records as a step
+   * rather than the template pretending to solve.
+   */
+  it("carries no environment variables at all", () => {
+    const functions = processing.findResources("AWS::Lambda::Function");
+    for (const fn of Object.values(functions)) {
+      expect(fn.Properties.Environment).toBeUndefined();
+    }
+  });
+
+  /** Seven days (§D047), on a declared group rather than the deprecated option. */
+  it("keeps logs for a week", () => {
+    processing.hasResourceProperties("AWS::Logs::LogGroup", {
+      RetentionInDays: 7,
+    });
+  });
+});
