@@ -95,7 +95,7 @@ import { GET as voiceCatalog } from "./voices/route";
  * it already does, in the handler.
  */
 
-const OWNER = "user_mock_contract_check";
+const OWNER = "user_check_contract_check";
 const STRANGER = `${OWNER}_stranger`;
 const VOICE = "Joanna";
 const LANGUAGE = "en-US";
@@ -120,6 +120,10 @@ let subject: string | null = null;
 
 vi.mock("@/lib/http/clerk-subject", () => ({
   clerkSubject: () => Promise.resolve(subject),
+  // Stubbed too, or the mock is missing an export the module has and every file
+  // importing it fails to load. These fixtures create their own rows, so nothing
+  // here reaches the create path this would feed.
+  clerkProfile: () => Promise.resolve({ displayName: null, email: null }),
 }));
 
 /**

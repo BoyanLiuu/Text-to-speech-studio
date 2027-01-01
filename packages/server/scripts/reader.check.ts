@@ -14,20 +14,20 @@ import { createDocument } from "../src/repositories/writes.ts";
  * broken.
  */
 
-const OWNER = "user_mock_reader_check";
+const OWNER = "user_check_reader_check";
 
 afterAll(async () => {
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, `${OWNER}_stranger`] } },
+    where: { clerkUserId: { in: [OWNER, `${OWNER}_stranger`] } },
   });
   await prisma.$disconnect();
 });
 
 const fixture = async (sameText: boolean) => {
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
 
   const admitted = await admitDraft("Reader", "The words as recorded.");
@@ -111,9 +111,9 @@ describe("readReaderBundle", () => {
   it("shows one owner nothing of another's", async () => {
     const { versionId, documentId } = await fixture(true);
     const stranger = await prisma.user.upsert({
-      where: { mockIdentity: `${OWNER}_stranger` },
+      where: { clerkUserId: `${OWNER}_stranger` },
       update: { allowlisted: true },
-      create: { mockIdentity: `${OWNER}_stranger`, allowlisted: true },
+      create: { clerkUserId: `${OWNER}_stranger`, allowlisted: true },
     });
     try {
       expect(await readReaderBundle(stranger.id, versionId)).toBeNull();

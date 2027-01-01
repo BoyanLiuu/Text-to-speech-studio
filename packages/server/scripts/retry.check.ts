@@ -16,7 +16,7 @@ import { createDocument } from "../src/repositories/writes.ts";
  * includes earlier retries.
  */
 
-const OWNER = "user_mock_retry_check";
+const OWNER = "user_check_retry_check";
 let ownerId = "";
 let jobId = "";
 let perStage = 0;
@@ -29,11 +29,11 @@ const fail = async (type: "AUDIO" | "MARKS") => {
 };
 
 beforeEach(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 
@@ -74,7 +74,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   await prisma.$disconnect();
 });
 
@@ -294,9 +294,9 @@ describe("retryStage", () => {
   it("refuses another owner's job without revealing it exists", async () => {
     await fail("AUDIO");
     const stranger = await prisma.user.upsert({
-      where: { mockIdentity: `${OWNER}_stranger` },
+      where: { clerkUserId: `${OWNER}_stranger` },
       update: { allowlisted: true },
-      create: { mockIdentity: `${OWNER}_stranger`, allowlisted: true },
+      create: { clerkUserId: `${OWNER}_stranger`, allowlisted: true },
     });
 
     try {

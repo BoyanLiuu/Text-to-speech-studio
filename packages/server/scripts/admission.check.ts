@@ -25,19 +25,19 @@ import { createDocument } from "../src/repositories/writes.ts";
  * queue.
  */
 
-const OWNER = "user_mock_admission_check";
+const OWNER = "user_check_admission_check";
 
 let ownerId = "";
 let documentId = "";
 let base: AdmissionInput;
 
 const reset = async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
 
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 
@@ -72,7 +72,7 @@ const reset = async () => {
 beforeEach(reset);
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   await prisma.$disconnect();
 });
 
@@ -280,9 +280,9 @@ describe("admitGeneration", () => {
 
   it("refuses another owner's document without revealing it exists", async () => {
     const stranger = await prisma.user.upsert({
-      where: { mockIdentity: `${OWNER}_stranger` },
+      where: { clerkUserId: `${OWNER}_stranger` },
       update: { allowlisted: true },
-      create: { mockIdentity: `${OWNER}_stranger`, allowlisted: true },
+      create: { clerkUserId: `${OWNER}_stranger`, allowlisted: true },
     });
 
     try {

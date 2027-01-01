@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
  */
 vi.mock("@/lib/http/clerk-subject", () => ({
   clerkSubject: () => Promise.resolve(OWNER),
+  clerkProfile: () => Promise.resolve({ displayName: null, email: null }),
 }));
 import { readerBundleSchema } from "@readalong/shared/contracts";
 import { GET as assetRoute } from "./audio-versions/[id]/assets/[file]/route";
@@ -41,7 +42,7 @@ import { GET as readerRoute } from "./audio-versions/[id]/reader/route";
  * Ownership has its own case through the bundle.
  */
 
-const OWNER = "user_mock_assets_check";
+const OWNER = "user_check_assets_check";
 
 /** 600 bytes of distinguishable content, so a wrong slice cannot look right. */
 const BODY = Buffer.from(

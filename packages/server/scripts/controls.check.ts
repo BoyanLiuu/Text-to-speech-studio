@@ -19,7 +19,7 @@ import type { SpeechProvider } from "../src/generation/provider.ts";
  * off would leave the product off for whoever looked next.
  */
 
-const OWNER = "user_mock_controls_check";
+const OWNER = "user_check_controls_check";
 
 let ownerId = "";
 
@@ -85,11 +85,11 @@ const noStore = (): AssetStore => ({
 });
 
 beforeEach(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 });
@@ -101,7 +101,7 @@ afterEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   await prisma.$disconnect();
 });
 

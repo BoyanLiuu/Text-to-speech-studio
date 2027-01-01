@@ -1,0 +1,14 @@
+-- Drop the pre-Clerk identity column.
+--
+-- `mock_identity` keyed a row to a `localStorage` string that the server
+-- believed whenever `MOCK_IDENTITY=enabled` was set. Clerk replaced it at M09
+-- and the flag, the header and the code path are already gone; this removes the
+-- column they read, so nothing is left to key an account by except its Clerk
+-- subject.
+--
+-- NOT DESTRUCTIVE OF ANY ACCOUNT. Dropping a column does not drop rows: every
+-- user, document, recording and ledger entry survives. The two seeded rows that
+-- had only a mock identity and no Clerk subject become unreachable — they own
+-- nothing, and they are left in place rather than deleted here, because a
+-- migration that removes a column should not also decide which accounts exist.
+ALTER TABLE "text_to_speech_studio"."users" DROP COLUMN "mock_identity";

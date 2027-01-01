@@ -24,7 +24,7 @@ import { prisma } from "../src/database/index.ts";
  * body, and the rows stay in a shared database until somebody notices.
  */
 describe("the documents schema", () => {
-  const identity = "user_mock_check";
+  const identity = "user_check_check";
   const strangerIdentity = `${identity}_stranger`;
 
   afterAll(async () => {
@@ -34,7 +34,7 @@ describe("the documents schema", () => {
     // turn successful cleanup of a clean database into a failure. Documents and
     // snapshots go with their owner by cascade.
     await prisma.user.deleteMany({
-      where: { mockIdentity: { in: [identity, strangerIdentity] } },
+      where: { clerkUserId: { in: [identity, strangerIdentity] } },
     });
     // The pool holds up to DATABASE_POOL_MAX of the project's fifteen session
     // clients until `pg`'s idle timeout fires. Released explicitly, because the
@@ -51,9 +51,9 @@ describe("the documents schema", () => {
     const byteCount = Buffer.byteLength(text, "utf8");
 
     const user = await prisma.user.upsert({
-      where: { mockIdentity: identity },
+      where: { clerkUserId: identity },
       update: {},
-      create: { mockIdentity: identity },
+      create: { clerkUserId: identity },
     });
 
     const document = await prisma.document.create({
@@ -112,9 +112,9 @@ describe("the documents schema", () => {
     // for `{ ownerId: A, NOT: { ownerId: A } }` and checked the answer was
     // empty, which is true of any database, with or without a filter, forever.
     const stranger = await prisma.user.upsert({
-      where: { mockIdentity: strangerIdentity },
+      where: { clerkUserId: strangerIdentity },
       update: {},
-      create: { mockIdentity: strangerIdentity },
+      create: { clerkUserId: strangerIdentity },
     });
     const theirDocument = await prisma.document.create({
       data: {

@@ -19,7 +19,7 @@ import type { AssetStore } from "../src/storage/store.ts";
  * to make a removal fail on demand — neither of which a real directory offers.
  */
 
-const OWNER = "user_mock_removal_check";
+const OWNER = "user_check_removal_check";
 const STRANGER = `${OWNER}_stranger`;
 
 let ownerId = "";
@@ -113,19 +113,19 @@ beforeEach(async () => {
   // every later run collided on `users_mock_identity_key`, reporting a unique
   // constraint error where the real failure had been something else entirely.
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, STRANGER] } },
+    where: { clerkUserId: { in: [OWNER, STRANGER] } },
   });
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 });
 
 afterAll(async () => {
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, STRANGER] } },
+    where: { clerkUserId: { in: [OWNER, STRANGER] } },
   });
   await prisma.$disconnect();
 });
@@ -218,7 +218,7 @@ describe("removeAudioVersion", () => {
     const { version } = await fixture();
     const store = recordingStore();
     const stranger = await prisma.user.create({
-      data: { mockIdentity: STRANGER, allowlisted: true },
+      data: { clerkUserId: STRANGER, allowlisted: true },
     });
 
     const outcome = await removeAudioVersion(

@@ -32,17 +32,17 @@ import type { SpeechProvider } from "../src/generation/provider.ts";
  * property here that cannot be reasoned about by reading the code.
  */
 
-const OWNER = "user_mock_worker_check";
+const OWNER = "user_check_worker_check";
 
 let ownerId = "";
 let documentId = "";
 
 const reset = async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 
@@ -83,7 +83,7 @@ beforeEach(async () => {
 });
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   await prisma.$disconnect();
 });
 

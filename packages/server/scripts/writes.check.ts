@@ -24,7 +24,7 @@ import {
  *    verified, and the jobs that paid for a recording outlive it.
  */
 
-const OWNER = "user_mock_writes_check";
+const OWNER = "user_check_writes_check";
 const STRANGER = `${OWNER}_stranger`;
 
 let ownerId = "";
@@ -39,14 +39,14 @@ const draft = async (title: string, text: string) => {
 
 beforeAll(async () => {
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   const stranger = await prisma.user.upsert({
-    where: { mockIdentity: STRANGER },
+    where: { clerkUserId: STRANGER },
     update: { allowlisted: true },
-    create: { mockIdentity: STRANGER, allowlisted: true },
+    create: { clerkUserId: STRANGER, allowlisted: true },
   });
   ownerId = owner.id;
   strangerId = stranger.id;
@@ -54,7 +54,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, STRANGER] } },
+    where: { clerkUserId: { in: [OWNER, STRANGER] } },
   });
   await prisma.$disconnect();
 });

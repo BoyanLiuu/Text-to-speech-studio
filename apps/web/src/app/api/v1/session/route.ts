@@ -1,7 +1,7 @@
 import { sessionSchema } from "@readalong/shared/contracts";
 import { resolveIdentity } from "@readalong/server/identity";
 import { apiOk } from "@readalong/server/http";
-import { clerkSubject } from "@/lib/http/clerk-subject";
+import { clerkProfile, clerkSubject } from "@/lib/http/clerk-subject";
 
 /**
  * Who, if anyone, is signed in.
@@ -20,7 +20,7 @@ import { clerkSubject } from "@/lib/http/clerk-subject";
 export const GET = async (): Promise<Response> => {
   // Resolved here rather than by `authorized`, because this route is not wrapped
   // in it — see the note above.
-  const identity = await resolveIdentity(await clerkSubject());
+  const identity = await resolveIdentity(await clerkSubject(), clerkProfile);
 
   /**
    * `null` only when nobody is signed in.
@@ -42,18 +42,22 @@ export const GET = async (): Promise<Response> => {
 
   const { user } = identity;
   return apiOk(sessionSchema.nullable(), {
-    userId: user.mockIdentity ?? user.id,
-    displayName: user.displayName ?? user.mockIdentity ?? user.id,
+    userId: user.id,
+    /**
+     * The row's own id when Clerk supplied no name. Shabby and never wrong — and
+     * it only happens for an account that signed up with an address alone.
+     */
+    displayName: user.displayName ?? user.id,
     email: user.email,
     allowlisted: user.allowlisted,
     /**
-     * Derived, not hardcoded.
+     * Always false, because there is no longer any such thing as a mock account
+     * in the database — the column that marked one is gone.
      *
-     * It was `true` unconditionally, which was honest while every account came
-     * from the seed and is a lie now: a Clerk account is not a mock one, and a
-     * UI that labels a real session mock is the same defect as the generate
-     * panel's `MOCK` badge on a real build.
+     * The field stays in the contract because the mock API still sets it: in
+     * mock mode MSW answers this route from local storage and reports `true`.
+     * So it distinguishes the two builds, which is all it ever meant.
      */
-    mock: user.mockIdentity !== null,
+    mock: false,
   });
 };

@@ -77,8 +77,10 @@ exist`. The schema belongs on `DIRECT_URL`.
 
 ```bash
 pnpm db:migrate   # prisma migrate deploy
-pnpm db:seed      # the three mock identities
 ```
+
+There is nothing to seed. Accounts are created the first time a Clerk subject is
+seen, and `pnpm db:seed` is gone with the mock identities it used to insert.
 
 ### 4. Run
 
@@ -92,23 +94,28 @@ pnpm worker       # claims stages and synthesizes them
 The worker prints `[worker] ready, engine macos-say` when it can run. If it
 refuses to start, it says which binary is missing.
 
-### 5. Sign in
+### 5. Sign in, and allowlist yourself
 
-**There is no sign-in screen in real mode, and this is a known gap.** Mock
-sign-in hands an allowlisted session to whoever clicks a button, so it is
-compiled in only when `NEXT_PUBLIC_MOCK_API=enabled` — which `dev:real`
-deliberately does not set. Clerk replaces it at M09.
+Open <http://localhost:3044/sign-in> and sign in with Clerk. You will land on
+**Access denied**, and that is correct rather than broken: signing in creates the
+account row and nothing admits it.
 
-Until then, set the session by hand. Open <http://localhost:3044/home>, then in
-the browser console **on that page**:
+**Why there is an allowlist at all.** Generating speech costs real money and the
+`$4`/month ceiling is shared across every account, not per account — so without
+one, anyone with a Google account could spend the month's allowance in minutes
+and the first you would hear of it is a budget email a day later. The public
+demos need no account, so a visitor is not shut out of the product.
 
-```js
-localStorage.setItem("readalong:session", "boyan");
-location.reload();
+Admit yourself by hand, which is the only way:
+
+```sql
+UPDATE text_to_speech_studio.users
+   SET allowlisted = TRUE WHERE email = '<your address>';
 ```
 
-`localStorage` is per-origin, so a value set on port 3043 does not exist on 3044.
-The identities are `boyan`, `reader` (both allowlisted) and `outsider` (not).
+Authentication and admission are deliberately different states (D009), which is
+why `WorkspaceGate` has a screen for "signed in, not admitted" and why the column
+defaults to `FALSE`.
 
 ### What to expect
 
@@ -128,7 +135,6 @@ Run from the repository root.
 | `pnpm dev:real`      | Real mode, port 3044                                 |
 | `pnpm worker`        | The generation worker (macOS only)                   |
 | `pnpm db:migrate`    | Apply migrations                                     |
-| `pnpm db:seed`       | Seed the mock identities                             |
 | `pnpm test`          | Vitest, no database needed                           |
 | `pnpm verify:db`     | The checks that need the database                    |
 | `pnpm test:e2e`      | Playwright, against a production build in mock mode  |

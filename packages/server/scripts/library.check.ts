@@ -30,7 +30,7 @@ import { queryLibrary } from "../src/repositories/documents.ts";
  * agrees with itself.
  */
 
-const OWNER = "user_mock_library_check";
+const OWNER = "user_check_library_check";
 
 /** The fixture, chosen so every filter and sort has something to bite on. */
 const FIXTURE = [
@@ -118,9 +118,9 @@ const baseQuery: DocumentQuery = {
 
 beforeAll(async () => {
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ids.set("owner", owner.id);
 
@@ -248,7 +248,7 @@ afterAll(async () => {
   // failure that makes cleaning up matter, and this database is shared with
   // five other apps.
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [OWNER, `${OWNER}_stranger`] } },
+    where: { clerkUserId: { in: [OWNER, `${OWNER}_stranger`] } },
   });
   await prisma.$disconnect();
 });
@@ -373,9 +373,9 @@ describe("queryLibrary", () => {
     // The assertion that fails if the owner filter is dropped. A test showing
     // the owner can read their own documents passes with it deleted.
     const stranger = await prisma.user.upsert({
-      where: { mockIdentity: `${OWNER}_stranger` },
+      where: { clerkUserId: `${OWNER}_stranger` },
       update: { allowlisted: true },
-      create: { mockIdentity: `${OWNER}_stranger`, allowlisted: true },
+      create: { clerkUserId: `${OWNER}_stranger`, allowlisted: true },
     });
 
     try {

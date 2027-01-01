@@ -28,7 +28,7 @@ import { createDocument } from "../src/repositories/writes.ts";
  * what makes agreement worth asserting.
  */
 
-const OWNER = "user_mock_ledger_check";
+const OWNER = "user_check_ledger_check";
 
 let ownerId = "";
 
@@ -67,23 +67,23 @@ const fixture = async () => {
 /** This owner's events only, so other accounts' rows cannot affect a sum. */
 const ownEvents = () =>
   prisma.usageLedgerEvent.findMany({
-    where: { owner: { mockIdentity: OWNER } },
+    where: { owner: { clerkUserId: OWNER } },
     select: { kind: true, microdollars: true, stageType: true, attempt: true },
     orderBy: [{ stageType: "asc" }, { attempt: "asc" }, { kind: "asc" }],
   });
 
 beforeEach(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   const owner = await prisma.user.upsert({
-    where: { mockIdentity: OWNER },
+    where: { clerkUserId: OWNER },
     update: { allowlisted: true },
-    create: { mockIdentity: OWNER, allowlisted: true },
+    create: { clerkUserId: OWNER, allowlisted: true },
   });
   ownerId = owner.id;
 });
 
 afterAll(async () => {
-  await prisma.user.deleteMany({ where: { mockIdentity: OWNER } });
+  await prisma.user.deleteMany({ where: { clerkUserId: OWNER } });
   await prisma.$disconnect();
 });
 

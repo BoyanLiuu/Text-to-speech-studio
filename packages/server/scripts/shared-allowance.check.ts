@@ -43,26 +43,26 @@ import { createDocument } from "../src/repositories/writes.ts";
 const available = async (): Promise<number> => (await reportBudget()).available;
 
 const OWNERS = [
-  "user_mock_shared_a",
-  "user_mock_shared_b",
-  "user_mock_shared_c",
+  "user_check_shared_a",
+  "user_check_shared_b",
+  "user_check_shared_c",
 ] as const;
 
 type Account = { ownerId: string; input: AdmissionInput };
 
 const makeAccount = async (
-  mockIdentity: string,
+  clerkUserId: string,
   reservedMicrodollars: number,
 ): Promise<Account> => {
   const owner = await prisma.user.upsert({
-    where: { mockIdentity },
+    where: { clerkUserId },
     update: { allowlisted: true },
-    create: { mockIdentity, allowlisted: true },
+    create: { clerkUserId, allowlisted: true },
   });
 
   const admitted = await admitDraft(
-    `Shared ${mockIdentity}`,
-    `Text belonging to ${mockIdentity}, synthesized on its own account.`,
+    `Shared ${clerkUserId}`,
+    `Text belonging to ${clerkUserId}, synthesized on its own account.`,
   );
   if (!admitted.ok) throw new Error("fixture draft refused");
   const document = await createDocument({
@@ -126,7 +126,7 @@ const second = async (account: Account): Promise<AdmissionInput> => {
 
 const clear = async () => {
   await prisma.user.deleteMany({
-    where: { mockIdentity: { in: [...OWNERS] } },
+    where: { clerkUserId: { in: [...OWNERS] } },
   });
 };
 
@@ -184,7 +184,7 @@ describe("the synthesis cap is one pot", () => {
     // And the pot was never overcommitted, which is the property that matters
     // rather than which of the two won.
     const jobs = await prisma.generationJob.findMany({
-      where: { owner: { mockIdentity: { in: [...OWNERS] } } },
+      where: { owner: { clerkUserId: { in: [...OWNERS] } } },
       select: { reservedMicrodollars: true },
     });
     const committed = jobs.reduce(
