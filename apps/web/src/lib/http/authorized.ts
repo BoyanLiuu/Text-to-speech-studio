@@ -1,6 +1,6 @@
 import { apiError } from "@readalong/server/http";
 import { resolveIdentity, type User } from "@readalong/server/identity";
-import { clerkSubject } from "./clerk-subject";
+import { clerkProfile, clerkSubject } from "./clerk-subject";
 
 /**
  * Every authorized route, with the two questions answered before the handler
@@ -42,7 +42,7 @@ export const authorized =
     ) => Promise<Response>,
   ) =>
   async (request: Request, context: Context): Promise<Response> => {
-    const identity = await resolveIdentity(await clerkSubject());
+    const identity = await resolveIdentity(await clerkSubject(), clerkProfile);
     if (!identity.ok) return apiError(identity.code, identity.message);
     return handler(identity.user, request, context);
   };

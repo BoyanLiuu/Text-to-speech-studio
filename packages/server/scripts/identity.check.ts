@@ -65,6 +65,61 @@ describe("resolveIdentity", () => {
     expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
   });
 
+  it("records the name and address Clerk holds, once", async () => {
+    /**
+     * The profile is read on creation and never again.
+     *
+     * A Backend API call per authorized request would put a network round trip
+     * in front of every page for data that changes about once — so the supplier
+     * is a function, and this counts its calls to prove it stays that way.
+     */
+    const unknown = "user_clerk_check_profile";
+    let reads = 0;
+    const readProfile = () => {
+      reads += 1;
+      return Promise.resolve({
+        displayName: "Ada Lovelace",
+        email: "ada@example.test",
+      });
+    };
+
+    try {
+      await resolveIdentity(unknown, readProfile);
+      const row = await prisma.user.findUniqueOrThrow({
+        where: { clerkUserId: unknown },
+      });
+      expect(row.displayName).toBe("Ada Lovelace");
+      expect(row.email).toBe("ada@example.test");
+      expect(reads).toBe(1);
+
+      // Second request: the row exists, so nothing is asked of Clerk.
+      await resolveIdentity(unknown, readProfile);
+      expect(reads, "a row that exists must not cost a Clerk call").toBe(1);
+    } finally {
+      await prisma.user.deleteMany({ where: { clerkUserId: unknown } });
+    }
+  });
+
+  it("creates the row anyway when the profile cannot be read", async () => {
+    // A failed lookup must not cost somebody their account: the row existing is
+    // what lets them be allowlisted, and a name is not worth refusing over.
+    const unknown = "user_clerk_check_profile_fails";
+    try {
+      const result = await resolveIdentity(unknown, () =>
+        Promise.reject(new Error("clerk is down")),
+      );
+      expect(result).toMatchObject({ ok: false, code: "NOT_ALLOWED" });
+
+      const row = await prisma.user.findUniqueOrThrow({
+        where: { clerkUserId: unknown },
+      });
+      expect(row.displayName).toBeNull();
+      expect(row.email).toBeNull();
+    } finally {
+      await prisma.user.deleteMany({ where: { clerkUserId: unknown } });
+    }
+  });
+
   it("creates a row for an unknown subject, and refuses it", async () => {
     /**
      * The two halves together, because either alone is wrong.

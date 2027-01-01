@@ -1,4 +1,4 @@
-import { auth } from "@clerk/nextjs/server";
+import { auth, currentUser } from "@clerk/nextjs/server";
 
 /**
  * The Clerk subject for this request, or `null` when nobody is signed in.
@@ -22,4 +22,29 @@ export const clerkSubject = async (): Promise<string | null> => {
   } catch {
     return null;
   }
+};
+
+/**
+ * The name and address Clerk holds, for a row being created.
+ *
+ * `currentUser()`, not `auth()`: the session token carries the subject and not
+ * the profile, so this is a Clerk Backend API call. That is why it is a function
+ * handed to `resolveIdentity` rather than a value — it runs at most once per
+ * account, when the row is first created, and never on an authorized request
+ * that already has one.
+ *
+ * `fullName` can be empty for an account that signed up with an address and no
+ * name, and `primaryEmailAddress` can be absent for a username-only one. Both
+ * become `null` rather than a placeholder: the access-denied screen names the
+ * refused account, and a made-up address there is worse than none.
+ */
+export const clerkProfile = async (): Promise<{
+  displayName: string | null;
+  email: string | null;
+}> => {
+  const user = await currentUser();
+  return {
+    displayName: user?.fullName ?? null,
+    email: user?.primaryEmailAddress?.emailAddress ?? null,
+  };
 };

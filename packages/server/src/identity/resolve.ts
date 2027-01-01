@@ -73,46 +73,107 @@ const NO_SESSION: IdentityResult = {
   message: "No active session.",
 };
 
+/**
+ * What an identity provider knows about somebody that this product does not.
+ *
+ * Both nullable: a Clerk account need not carry either, and the server must not
+ * invent them — `<id>@mock.invalid` was exactly that mistake, and it surfaced on
+ * the screen whose job is naming the account that was refused.
+ */
+export type ClerkProfile = {
+  readonly displayName: string | null;
+  readonly email: string | null;
+};
+
+/**
+ * The allowlist question, asked of a row that exists.
+ *
+ * Split out because there are now two ways to reach it — a row that was already
+ * there and one just created — and the rule must not be written twice. D009
+ * makes "signed in" and "allowed in" different answers; this is the second one.
+ */
+const verdict = (user: User): IdentityResult =>
+  user.allowlisted
+    ? { ok: true, user }
+    : {
+        ok: false,
+        code: "NOT_ALLOWED",
+        message: "This account is not on the allowlist.",
+        user,
+      };
+
 export const resolveIdentity = async (
   /** The Clerk subject, or `null` when nobody is signed in. */
   clerkUserId: string | null,
+  /**
+   * The profile, fetched **only when a row is created**.
+   *
+   * A function rather than a value, so that an account that already exists
+   * costs no Clerk call — see the early return below. And a function rather than
+   * this module calling Clerk itself, for the reason at the top:
+   * `packages/server` must stay free of `@clerk/nextjs/server`.
+   *
+   * Optional, because the check suites create their own rows and have no Clerk
+   * to ask. A row created without it simply has no name or address, which is
+   * the same state every row had before this existed.
+   */
+  readProfile?: () => Promise<ClerkProfile>,
 ): Promise<IdentityResult> => {
   if (clerkUserId === null) return NO_SESSION;
 
   /**
-   * Created on first sight, denied, in one statement.
+   * The common case, and the reason this is a read before a write.
    *
-   * Signing up with Google creates a Clerk account, not an account here — and
-   * before this, an unknown subject was refused forever with nothing recording
-   * that they had tried. They saw a refusal with no way forward and left no
-   * trace to allowlist.
+   * An account that already exists must cost nothing beyond this query — in
+   * particular it must not ask Clerk for a profile, which is a Backend API call
+   * and would then sit in front of every authorized request. Returning early is
+   * what keeps `readProfile` to at most one call per account, ever.
+   */
+  const existing = await prisma.user.findUnique({ where: { clerkUserId } });
+  if (existing !== null) return verdict(existing);
+
+  /**
+   * Nobody has an account here yet, so one is created — and refused.
    *
-   * `upsert` rather than find-then-create: `clerkUserId` is unique, so two
-   * parallel requests from a new account race, and the loser of a
-   * find-then-create gets a constraint violation on a read path. The upsert is
-   * one atomic statement and `update: {}` makes the second one a no-op rather
-   * than a write that could undo a hand-made allowlist entry.
+   * Signing up with Google creates a Clerk account, not an account here. Before
+   * this, an unknown subject was refused forever with nothing recording that
+   * they had tried: a refusal with no way forward, and no trace to allowlist.
    *
-   * **`allowlisted` is not set here.** The column defaults to FALSE, which is the
-   * direction this has to fail in — admitting is a deliberate act, and the
+   * **`allowlisted` is not set below.** The column defaults to FALSE, which is
+   * the direction this has to fail in — admitting is a deliberate act, and the
    * schema's own note says a row created by any future code path must be denied
    * until something deliberately allows it. Naming the field here, even as
    * `false`, would put the decision in two places.
    */
+
+  /**
+   * Fetched before the create, so a new row arrives with a name and an address.
+   *
+   * **Swallowed if Clerk cannot answer**, rather than retried or propagated: the
+   * row is created without the profile rather than not created at all, because
+   * the account existing is what lets somebody be allowlisted and a failed
+   * lookup must not cost them that. A missing name is recoverable; a missing
+   * account is somebody locked out with nothing to point at.
+   */
+  const profile = await readProfile?.().catch(() => null);
+
+  /**
+   * `upsert`, not `create`, even though the row was just checked for.
+   *
+   * `clerkUserId` is unique, so two parallel first requests race between the
+   * read above and this write, and the loser of a plain `create` gets a
+   * constraint violation on a read path. `update: {}` makes the second one a
+   * no-op rather than a write that could undo a hand-made allowlist entry.
+   */
   const user = await prisma.user.upsert({
     where: { clerkUserId },
     update: {},
-    create: { clerkUserId },
+    create: {
+      clerkUserId,
+      displayName: profile?.displayName ?? null,
+      email: profile?.email ?? null,
+    },
   });
 
-  if (!user.allowlisted) {
-    return {
-      ok: false,
-      code: "NOT_ALLOWED",
-      message: "This account is not on the allowlist.",
-      user,
-    };
-  }
-
-  return { ok: true, user };
+  return verdict(user);
 };
