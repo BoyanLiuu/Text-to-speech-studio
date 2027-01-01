@@ -5,7 +5,12 @@ import type {
   UsageSummary,
 } from "@readalong/shared/contracts";
 import { isTerminalJobStatus } from "@readalong/shared/domain";
-import { COST, RATE, withinPeriod } from "@readalong/shared/limits";
+import {
+  COST,
+  RATE,
+  periodStart,
+  withinPeriod,
+} from "@readalong/shared/limits";
 import { GENERATED_DOCUMENTS } from "./generated-documents";
 import { MOCK_IDENTITIES } from "./identities";
 import { READING_ALONG_TEXT } from "./reading-along-text";
@@ -411,7 +416,7 @@ export const seedTexts = (userId: string): { id: string; text: string }[] =>
     : [];
 
 /**
- * The job fixtures, with the in-flight one anchored to the moment of seeding.
+ * The job fixtures, with the two period-sensitive ones anchored to seeding.
  *
  * `job_active_meditations` describes a running job, and a fixture cannot
  * describe one honestly: written as a fixed `PROCESSING` with no simulation, it
@@ -425,13 +430,59 @@ export const seedTexts = (userId: string): { id: string; text: string }[] =>
  * Giving it a simulation starting at seed time makes it genuinely in flight on
  * the first visit and lets it finish while being watched — which is also the
  * more reviewable fixture, since a job that completes is the thing to look at.
+ *
+ * ### And `job_uncertain_essay`, for a different reason
+ *
+ * Usage is reported **per accounting period** — `deriveUsage` counts only jobs
+ * whose `createdAt` falls in the current UTC month. That fixture was pinned to
+ * 2026-12-07, so the moment UTC rolled into January the reservation it is
+ * supposed to demonstrate vanished from the usage page, and
+ * `repository.test.ts` failed with reserved 67,296 against an exposure of
+ * 335,840 — the in-flight job alone, measured against a reconciliation job the
+ * period no longer contained.
+ *
+ * The job's whole purpose is to show that **an unresolved provider call still
+ * holds money this month**. A fixed date makes that claim about a month that has
+ * passed, which is to say about nothing.
+ *
+ * **An age does not work either**, which is the part worth writing down: "two
+ * days before seeding" is still last month when the mock is seeded on the 1st,
+ * and the first attempt at this fix failed that way — the job landed on
+ * 2026-12-30, an hour into January, and the usage page went on ignoring it. A
+ * fixture that must be inside the accounting period has to be anchored to the
+ * **period**, not to now: two days ago, but never earlier than the period began.
+ *
+ * The remaining fixtures keep their fixed dates deliberately — they are finished
+ * work, and finished work falling out of the period is what a period is for.
  */
+const UNCERTAIN_AGE_MS = 2 * 24 * 60 * 60 * 1000;
+
+/** Two days before `nowMs`, clamped to the start of the accounting period. */
+const uncertainStartedAt = (nowMs: number): string =>
+  new Date(
+    Math.max(periodStart(new Date(nowMs)).getTime(), nowMs - UNCERTAIN_AGE_MS),
+  ).toISOString();
 export const seedJobs = (
   userId: string,
   nowMs: number = Date.now(),
 ): (JobSummary | StoredJob)[] =>
-  structuredClone(JOBS_BY_OWNER[userId] ?? []).map((job) =>
-    job.id === "job_active_meditations"
+  structuredClone(JOBS_BY_OWNER[userId] ?? []).map((job) => {
+    if (job.id === "job_uncertain_essay") {
+      const startedAt = uncertainStartedAt(nowMs);
+      return {
+        ...job,
+        createdAt: startedAt,
+        updatedAt: startedAt,
+        // The stages move with it: a job created two days ago whose audio
+        // succeeded three weeks earlier is not a story, it is a bug report.
+        stages: job.stages.map((stage) => ({
+          ...stage,
+          startedAt: stage.startedAt === null ? null : startedAt,
+          endedAt: stage.endedAt === null ? null : startedAt,
+        })),
+      };
+    }
+    return job.id === "job_active_meditations"
       ? ({
           ...job,
           createdAt: new Date(nowMs).toISOString(),
@@ -442,5 +493,5 @@ export const seedJobs = (
           estimatedDurationMs: 2_148_000,
           simulation: { createdAtMs: nowMs, scenario: "long-running" },
         } satisfies StoredJob)
-      : job,
-  );
+      : job;
+  });
