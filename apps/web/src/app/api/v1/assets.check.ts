@@ -1,4 +1,8 @@
 import { prisma } from "@readalong/server/database";
+// `filesystemAssetStore` by name, not the configured `assetStore()`. These
+// checks are about the route that serves bytes from disk, and they write the
+// fixture bytes themselves — resolving the store from configuration would make
+// the suite's behaviour depend on whether a bucket happens to be set.
 import { filesystemAssetStore, signAssetUrl } from "@readalong/server/storage";
 import { admitDraft } from "@readalong/shared/text";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";

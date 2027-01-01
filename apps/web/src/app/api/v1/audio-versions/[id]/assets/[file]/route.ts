@@ -1,7 +1,11 @@
 import type { AssetType } from "@readalong/shared/domain";
 import { apiError, parseRange } from "@readalong/server/http";
 import { findAssetByVersion } from "@readalong/server/repositories";
-import { assetStore, verifyAssetUrl } from "@readalong/server/storage";
+import {
+  assetStore,
+  storageBackend,
+  verifyAssetUrl,
+} from "@readalong/server/storage";
 
 /**
  * The bytes of one asset, to the owner that holds it.
@@ -79,6 +83,22 @@ export const GET = async (request: Request, context: Context) => {
   const type = TYPES[stem];
   const contentType = CONTENT_TYPES[extension];
   if (type === undefined || contentType === undefined) {
+    return apiError("NOT_FOUND", "No such asset.");
+  }
+
+  /**
+   * Refused outright once assets are in S3.
+   *
+   * `assetUrl` issues presigned S3 URLs there, so nothing can hold a signed link
+   * to this route and no legitimate request reaches it. Left serving, it would
+   * be a path that streams bucket objects through this server to anyone who
+   * could forge one — an egress route around S3's own access controls, reachable
+   * by a mechanism the product has stopped using and would stop thinking about.
+   *
+   * NOT_FOUND rather than an explanation. A caller who should not be here learns
+   * only that there is nothing here.
+   */
+  if (storageBackend().kind === "s3") {
     return apiError("NOT_FOUND", "No such asset.");
   }
 

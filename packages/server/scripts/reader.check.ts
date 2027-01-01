@@ -79,9 +79,10 @@ describe("readReaderBundle", () => {
       // This fixture's version has no assets — nothing ran a worker for it — and
       // the reason says so rather than the URLs simply being empty. A version
       // WITH assets is covered in `apps/web`'s asset check, where the bytes are.
-      // A filename, not a URL: this layer does not sign, so it cannot return
-      // one. The route turns these into signed URLs — see `UnsignedReaderBundle`.
-      expect(bundle?.audioFilename).toBeNull();
+      // A storage key, not a URL: this layer does not sign, so it cannot return
+      // one. The route turns these into URLs — this route's own signed path on
+      // disk, a presigned S3 GET in a bucket. See `UnsignedReaderBundle`.
+      expect(bundle?.audioKey).toBeNull();
       expect(bundle?.unavailable).toBe("ASSETS_PENDING");
       // True for everything this backend produces: the local provider is macOS
       // `say`, not Polly. It stops being a constant at M10, when the engine

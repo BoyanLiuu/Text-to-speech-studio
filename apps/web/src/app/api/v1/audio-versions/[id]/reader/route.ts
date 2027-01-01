@@ -5,7 +5,7 @@ import {
   readReaderBundle,
   reportControls,
 } from "@readalong/server/repositories";
-import { signAssetUrl } from "@readalong/server/storage";
+import { assetUrl } from "@readalong/server/storage";
 
 /**
  * Everything the reader needs for one recording.
@@ -56,15 +56,24 @@ export const GET = authorized<Context>(async (user, _request, context) => {
     );
   }
 
-  // The filenames become signed URLs here, good for fifteen minutes (§10).
-  const sign = (filename: string | null) =>
-    filename === null ? null : signAssetUrl({ audioVersionId: id, filename });
+  /**
+   * The keys become URLs here, good for fifteen minutes (§10).
+   *
+   * `assetUrl` decides *which kind* of URL from configuration: this route's own
+   * signed path while assets are on disk, a presigned S3 GET once they are in a
+   * bucket. The reader cannot tell the difference, which is the point — both are
+   * a URL that carries its own authorisation, because `<audio src>` cannot send
+   * a header.
+   *
+   * In parallel: two independent signings, and on S3 each is a small amount of
+   * local crypto rather than a network call, but sequencing them would still be
+   * two awaits for no reason.
+   */
+  const { audioKey, marksKey, ...rest } = bundle;
+  const [audioUrl, marksUrl] = await Promise.all([
+    assetUrl({ audioVersionId: id, storageKey: audioKey }),
+    assetUrl({ audioVersionId: id, storageKey: marksKey }),
+  ]);
 
-  const { audioFilename, marksFilename, ...rest } = bundle;
-
-  return apiOk(readerBundleSchema, {
-    ...rest,
-    audioUrl: sign(audioFilename),
-    marksUrl: sign(marksFilename),
-  });
+  return apiOk(readerBundleSchema, { ...rest, audioUrl, marksUrl });
 });

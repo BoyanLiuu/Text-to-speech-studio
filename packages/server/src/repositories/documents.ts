@@ -652,8 +652,17 @@ export type UnsignedReaderBundle = Omit<
   "audioUrl" | "marksUrl"
 > & {
   /** Stored filename, e.g. `audio.m4a`, or null when there is no such asset. */
-  readonly audioFilename: string | null;
-  readonly marksFilename: string | null;
+  /**
+   * Storage keys, not filenames.
+   *
+   * It was the filename — the key's last segment — which the route turned back
+   * into a URL of its own. A presigned S3 URL needs the whole key, and the
+   * owner and job segments cannot be reconstructed from the filename. So the
+   * key travels and the filename is derived where a filename is what is wanted,
+   * rather than the other way round.
+   */
+  readonly audioKey: string | null;
+  readonly marksKey: string | null;
 };
 
 export const readReaderBundle = async (
@@ -688,16 +697,13 @@ export const readReaderBundle = async (
    * unusable until removal is confirmed", and handing out a link to a file on
    * its way out is the unusable half not being honoured.
    */
-  const filenameOf = (type: AssetType): string | null =>
-    version.assets
-      .find(
-        (candidate) => candidate.type === type && candidate.state === "READY",
-      )
-      ?.storageKey.split("/")
-      .pop() ?? null;
+  const keyOf = (type: AssetType): string | null =>
+    version.assets.find(
+      (candidate) => candidate.type === type && candidate.state === "READY",
+    )?.storageKey ?? null;
 
-  const audioFilename = filenameOf("AUDIO");
-  const marksFilename = filenameOf("MARKS");
+  const audioKey = keyOf("AUDIO");
+  const marksKey = keyOf("MARKS");
 
   return {
     version: toAudioVersion(version),
@@ -710,11 +716,11 @@ export const readReaderBundle = async (
     snapshotText: version.snapshot.text,
     snapshotHash: version.snapshot.hash,
     snapshotIsExact: true,
-    audioFilename,
-    marksFilename,
+    audioKey,
+    marksKey,
     unavailable: version.deleting
       ? "ASSETS_DELETED"
-      : audioFilename === null && marksFilename === null
+      : audioKey === null && marksKey === null
         ? "ASSETS_PENDING"
         : null,
     // The asset's own measured duration, not the job's estimate. §6 asks for the
