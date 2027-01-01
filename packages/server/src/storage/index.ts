@@ -16,6 +16,8 @@ export {
   removeDocument,
   type RemovalOutcome,
 } from "../assets/removal.ts";
+export { assetStore } from "./resolve.ts";
+export { createS3AssetStore } from "./s3-store.ts";
 export {
   filesystemAssetStore,
   type AssetStore,

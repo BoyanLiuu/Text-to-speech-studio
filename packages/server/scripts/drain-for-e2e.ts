@@ -7,7 +7,7 @@ config({ path: new URL("../../../.env", import.meta.url) });
 // that `config()` above has run before they validate it.
 const { runOneStage } = await import("../src/generation/worker.ts");
 const { sayProvider } = await import("../src/generation/say-provider.ts");
-const { filesystemAssetStore } = await import("../src/storage/store.ts");
+const { assetStore } = await import("../src/storage/resolve.ts");
 
 /**
  * Serve the real-mode end-to-end suite. **Test tooling only.**
@@ -80,7 +80,7 @@ if (process.argv[2] === "sweep") {
 
 // Bounded, so a stage that refuses to settle fails the suite with a message
 // rather than hanging until Playwright's timeout says nothing useful.
-const dependencies = { provider: sayProvider, store: filesystemAssetStore };
+const dependencies = { provider: sayProvider, store: assetStore() };
 for (let turn = 0; turn < 10; turn += 1) {
   const report = await runOneStage(dependencies);
   if (report.kind === "idle") {

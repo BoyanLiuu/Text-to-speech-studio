@@ -5,7 +5,8 @@ import {
   readDocumentAssetKeys,
   readVersionAssetKeys,
 } from "../repositories/writes.ts";
-import { filesystemAssetStore, type AssetStore } from "../storage/store.ts";
+import { assetStore } from "../storage/resolve.ts";
+import type { AssetStore } from "../storage/store.ts";
 
 /**
  * Removing a recording: the bytes, then the rows.
@@ -60,7 +61,7 @@ export const removeAudioVersion = async (
     versionId: string;
     confirm: boolean;
   },
-  store: AssetStore = filesystemAssetStore,
+  store: AssetStore = assetStore(),
 ): Promise<RemovalOutcome | null> => {
   if (!input.confirm) {
     const found = await markAudioVersionDeleting(input);
@@ -108,7 +109,7 @@ export const removeAudioVersion = async (
  */
 export const removeDocument = async (
   input: { ownerId: string; documentId: string },
-  store: AssetStore = filesystemAssetStore,
+  store: AssetStore = assetStore(),
 ): Promise<{ releasedBytes: number } | null> => {
   const keys = await readDocumentAssetKeys(input);
 

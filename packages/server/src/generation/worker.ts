@@ -1,6 +1,7 @@
 import type { AssetType } from "@readalong/shared/domain";
 import { assetKey } from "../storage/keys.ts";
-import { filesystemAssetStore, type AssetStore } from "../storage/store.ts";
+import { assetStore } from "../storage/resolve.ts";
+import type { AssetStore } from "../storage/store.ts";
 import {
   claimStage,
   completeStageWithAsset,
@@ -53,7 +54,7 @@ export type WorkerDependencies = {
 
 export const defaultDependencies: WorkerDependencies = {
   provider: sayProvider,
-  store: filesystemAssetStore,
+  store: assetStore(),
 };
 
 /**

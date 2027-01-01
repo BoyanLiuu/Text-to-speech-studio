@@ -23,6 +23,7 @@
     "verify:db": "vitest run --config vitest.database.config.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1200.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@readalong/shared": "workspace:*",

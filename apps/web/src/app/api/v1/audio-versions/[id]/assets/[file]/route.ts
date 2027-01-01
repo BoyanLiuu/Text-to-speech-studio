@@ -1,10 +1,7 @@
 import type { AssetType } from "@readalong/shared/domain";
 import { apiError, parseRange } from "@readalong/server/http";
 import { findAssetByVersion } from "@readalong/server/repositories";
-import {
-  filesystemAssetStore,
-  verifyAssetUrl,
-} from "@readalong/server/storage";
+import { assetStore, verifyAssetUrl } from "@readalong/server/storage";
 
 /**
  * The bytes of one asset, to the owner that holds it.
@@ -122,7 +119,7 @@ export const GET = async (request: Request, context: Context) => {
    * 200 of nothing is how a player reports a corrupt recording instead of a
    * missing one.
    */
-  const size = await filesystemAssetStore.size(asset.storageKey);
+  const size = await assetStore().size(asset.storageKey);
   if (size === null || size === 0) {
     return apiError("NOT_FOUND", "No such asset.");
   }
@@ -150,7 +147,7 @@ export const GET = async (request: Request, context: Context) => {
     range.kind === "partial" ? [range.start, range.end] : [0, size - 1];
 
   return new Response(
-    await filesystemAssetStore.openRange(asset.storageKey, start, end),
+    await assetStore().openRange(asset.storageKey, start, end),
     {
       status: range.kind === "partial" ? 206 : 200,
       headers: {
