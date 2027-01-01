@@ -41,6 +41,13 @@ export default function SignInPage() {
  * Wrapped in `<Suspense>` because this is a Server Component page and the
  * component reads request data. Without it, a build with `cacheComponents`
  * enabled fails rather than warns.
+ *
+ * `fallbackRedirectUrl="/home"`, because Clerk's default lands on `/` — which is
+ * the public landing page, outside the workspace group, and asks for no session
+ * at all. Signing in and arriving somewhere that never says who you are reads as
+ * a sign-in that silently failed; it also means no account row is created,
+ * because nothing has yet asked. `fallback` rather than `force` so a deep link
+ * somebody was bounced from still wins.
  */
 const ClerkSignIn = () => (
   <Suspense
@@ -50,6 +57,6 @@ const ClerkSignIn = () => (
       </p>
     }
   >
-    <SignIn routing="hash" />
+    <SignIn routing="hash" fallbackRedirectUrl="/home" />
   </Suspense>
 );
