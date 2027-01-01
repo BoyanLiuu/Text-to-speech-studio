@@ -1,3 +1,4 @@
+import { generationQueue } from "@readalong/server/generation";
 import {
   createGenerationRequestSchema,
   createGenerationResponseSchema,
@@ -136,6 +137,24 @@ export const POST = authorized(async (user, request) => {
       { status: 200, headers: { "cache-control": "no-store" } },
     );
   }
+
+  /**
+   * Wake a worker, after the transaction that created the work has committed.
+   *
+   * Never inside it: a message naming a job a rollback then un-creates is a
+   * phantom, and the worker that picks it up finds nothing and logs a fault for
+   * something that never happened.
+   *
+   * **Swallowed, deliberately.** The job is admitted and the money is reserved;
+   * failing the response now would tell the caller nothing started when
+   * something did, and they would press Generate again. A publish that does not
+   * land costs a delay rather than the work — the scheduled sweep claims PENDING
+   * stages on a timer whether or not any message was sent, which is why that
+   * sweep is not optional. See `generation/queue.ts`.
+   */
+  await generationQueue()
+    .publish(outcome.jobId)
+    .catch(() => undefined);
 
   // `kind` rather than `"jobId" in outcome`, which is what the first version
   // did — with fallbacks that misreported rather than failed: a missing id

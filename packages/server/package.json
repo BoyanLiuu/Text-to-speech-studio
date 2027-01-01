@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./database": "./src/database/index.ts",
+    "./generation": "./src/generation/index.ts",
     "./http": "./src/http/index.ts",
     "./identity": "./src/identity/resolve.ts",
     "./repositories": "./src/repositories/index.ts",
@@ -24,6 +25,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1200.0",
+    "@aws-sdk/client-sqs": "^3.1200.0",
     "@aws-sdk/s3-request-presigner": "^3.1200.0",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
