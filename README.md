@@ -54,7 +54,7 @@ involved at any point.**
 cp .env.example .env
 ```
 
-Then fill in four things. `.env.example` explains each in full; the short
+Then fill in six things. `.env.example` explains each in full; the short
 version:
 
 | Variable           | What it is                                                                                             |
@@ -63,8 +63,14 @@ version:
 | `DIRECT_URL`       | Migrations only. The **session** pooler, port 5432, and it must carry `?schema=text_to_speech_studio`. |
 | `ASSET_ROOT`       | Absolute path where generated audio is written. `.assets/` in the repo is gitignored and fine.         |
 | `ASSET_URL_SECRET` | Signs the reader's asset URLs. 32+ characters: `openssl rand -base64 48`.                              |
+| Clerk's two keys   | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY`. Hard preconditions — see below.            |
 
-Two of those have sharp edges worth knowing before you debug them:
+Nothing AWS is needed locally: no bucket, no queue, no credentials. Leaving
+`ASSET_BUCKET` and `GENERATION_QUEUE_URL` unset is a complete configuration, not
+a half-finished one — assets go to `ASSET_ROOT` and the worker polls instead of
+waiting for a message.
+
+Three of those have sharp edges worth knowing before you debug them:
 
 - **`ASSET_ROOT` must be absolute.** The worker and `next dev` start from
   different working directories, so a relative path makes the worker write files
@@ -72,6 +78,13 @@ Two of those have sharp edges worth knowing before you debug them:
 - **`DATABASE_URL` must not carry `?schema=`.** Prisma treats it as the default
   schema and emits unqualified SQL, which then fails with `relation "…" does not
 exist`. The schema belongs on `DIRECT_URL`.
+- **`clerk env pull` gets both of its variables wrong for this project.** It
+  writes to `.env.local`, which nothing here loads — `next.config.ts` loads the
+  root `.env` explicitly and the Prisma CLI ignores `.env.local` entirely — and
+  it names the publishable key without the `NEXT_PUBLIC_` prefix that
+  `@clerk/nextjs` actually reads. Move both lines into `.env` and add the prefix,
+  or the app fails at request time with "missing publishable key" while the file
+  sits there looking correct.
 
 ### 3. Migrate
 
@@ -148,7 +161,7 @@ if they detect one, and tell you to `pkill -f scripts/worker.ts`.
 
 `pnpm test:e2e:real` is the only suite that drives a real browser against the
 real backend — a production build with no mock compiled in, the shared database,
-and macOS `say` doing the synthesis. It needs the same four environment variables
+and macOS `say` doing the synthesis. It needs the same environment variables
 as `pnpm dev:real`, takes about forty seconds, and creates and deletes one
 document called `E2E journey <timestamp>`. It is not part of `pnpm check`: a mock
 build and a real build are different artefacts, so the two Playwright suites
@@ -191,8 +204,7 @@ would be published.
 `us-east-1`**: Budgets and Cost Explorer are global services. It is also the
 stack that can do the least — Budgets evaluates about three times a day over cost
 data that lags up to a day, so a runaway can spend for twenty-four hours before
-the email lands. The kill switches below are the brake; `RUNBOOK.md` is the
-procedure.
+the email lands. The kill switches below are the brake.
 
 Resources carry `readalong-studio` as a prefix so one AWS account can hold
 several projects, and the same name as a `Project` tag — naming splits resources
@@ -214,9 +226,10 @@ UPDATE text_to_speech_studio.runtime_controls
    SET generation_enabled = FALSE WHERE id = 'singleton';
 ```
 
-`RUNBOOK.md` is the operational version of this — what to do when a cost alert
-arrives, in the order urgency demands. It has not been run against a real account
-and says so.
+The operational version of this — what to do when a cost alert arrives, in the
+order urgency demands — is a runbook the operator keeps with the design notes
+rather than here, because it names their account and address. It has not been run
+against a real account.
 
 `generation_enabled` is checked at admission and again immediately before the
 provider call; `delivery_enabled` is checked when an asset URL is issued. **Reads

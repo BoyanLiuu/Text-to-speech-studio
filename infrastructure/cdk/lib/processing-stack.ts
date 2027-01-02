@@ -226,8 +226,8 @@ export class ProcessingStack extends Stack {
     /**
      * The queue drives the function, rather than the function polling it.
      *
-     * This is the event source mapping, and it is the thing `RUNBOOK.md` §1 has
-     * to name once this exists: stopping the worker stops being
+     * This is the event source mapping, and it is the thing an emergency
+     * procedure has to name once this exists: stopping the worker stops being
      * `pkill -f scripts/worker.ts` and becomes disabling this mapping. A
      * stale stop command in an emergency procedure is worse than none.
      */

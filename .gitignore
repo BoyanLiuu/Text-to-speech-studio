@@ -24,3 +24,6 @@ packages/server/src/generated/
 
 # Generated audio and marks. Real files, never committed; ASSET_ROOT points here.
 .assets/
+# Operational runbook. Kept with the design notes outside this public repository
+# — it names accounts, addresses and switches that belong to one operator.
+RUNBOOK.md

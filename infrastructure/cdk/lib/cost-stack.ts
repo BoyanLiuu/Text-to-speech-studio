@@ -18,7 +18,8 @@ import { resourceName } from "./naming.ts";
  * email**. Nothing in this file prevents a charge. The application's quotas,
  * per-user and global concurrency limits, usage ledger and its generation and
  * delivery kill switches are the brake, which is why they were built first and
- * tested against a real database. `RUNBOOK.md` §1 is the procedure.
+ * tested against a real database. The order to pull them in lives in the
+ * operator's runbook, which is kept outside this repository.
  *
  * ### Why two budgets and not one with more thresholds
  *
